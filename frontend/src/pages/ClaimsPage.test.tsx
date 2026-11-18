@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +8,7 @@ import { formatDateTime } from '../copy/format'
 import { guideCopy } from '../copy/guide'
 import { claimsCopy } from '../copy/claims'
 import { tooltips } from '../copy/tooltips'
+import { DAILY_LIMIT_SENTENCE, stubFetchWithStatus } from '../test/limitFixtures'
 import { renderWithProviders, stubFetch } from '../test/utils'
 import { ClaimsPage } from './ClaimsPage'
 
@@ -153,6 +155,42 @@ describe('ClaimsPage', () => {
 
 // Prompt 29: the shared waking notice, seen here on the first page a visitor
 // opens. The fetch is held so the claims query waits past the threshold.
+// Prompt 34: the trigger navigates before the request is answered, so it
+// records why the run did not start, and whether that was the usage limit,
+// for the run page to show.
+describe('ClaimsPage: a run refused by the usage limit', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function pressProcess(routes: Array<[string, number, unknown]>): Promise<QueryClient> {
+    stubFetchWithStatus([...routes, ['/api/claims', 200, [CLAIM]]])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    renderWithProviders(<ClaimsPage />, { client })
+    await user.click(await screen.findByRole('button', { name: 'Process' }))
+    return client
+  }
+
+  function recorded(client: QueryClient): unknown[] {
+    return client.getQueriesData({ queryKey: ['runError'] }).map(([, value]) => value)
+  }
+
+  it('records the backend’s sentence and that it was the limit', async () => {
+    const client = await pressProcess([
+      ['/api/pipeline/run/', 429, { detail: DAILY_LIMIT_SENTENCE }],
+    ])
+    await waitFor(() =>
+      expect(recorded(client)).toEqual([{ message: DAILY_LIMIT_SENTENCE, limitReached: true }]),
+    )
+  })
+
+  it('records any other refusal as not the limit', async () => {
+    const client = await pressProcess([['/api/pipeline/run/', 409, { detail: 'closed' }]])
+    await waitFor(() =>
+      expect(recorded(client)).toEqual([{ message: 'closed', limitReached: false }]),
+    )
+  })
+})
+
 describe('ClaimsPage while the server wakes', () => {
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
   afterEach(() => {

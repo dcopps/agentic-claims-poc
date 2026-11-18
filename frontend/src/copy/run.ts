@@ -34,6 +34,9 @@ export const runCopy = {
   // Under the header while a run started from the Claims page has not yet
   // sent its first event.
   awaiting: 'Waiting for the run to begin…',
+  // The link beside the usage limit's refusal (Prompt 34). The refusal's own
+  // sentence comes from the backend and is never written here.
+  backToClaims: 'Back to the Claims list',
   // Shown in place of the cards while the run and audit queries are in flight.
   // Azure wakes from zero replicas in about half a minute; four cards reading
   // "Waiting" for that long would look like the fault Prompt 29 fixed.

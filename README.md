@@ -68,6 +68,16 @@ Three pre-loaded scenarios (the "Load demo claim" buttons on the submission form
 
 > **Before a demo:** replay the recorded Guardrail runs against the live model — `RUN_LLM_E2E_TESTS=1 uv run pytest backend/tests/test_guardrail_replay.py` with `ANTHROPIC_API_KEY` set. It takes under a minute and a few cents, and it is the check that catches the Guardrail model changing its verdict under an unchanged model id (Phase 9.2.1). The auto-approve runs must pass and the guardrail run must still flag. Since Phase 9.2.2 (`0.9.1.2`, 30 October 2026) every replay is judged as the agent judges it — the model's citation claims count only when code verifies the quoted words — and all seven recorded runs are expected green; a red case means something new has moved and is worth reading before the demo.
 
+> **Usage limits.** The site is public and every run costs model calls, so the system limits how many model-calling actions can be started: 5 by one caller in 10 minutes, 12 by one caller in a day, and 30 a day across everyone (a pipeline run, a strict re-run, a probe on the Agents test bench and an MCP `run_scenario` call each count as one). A refused action gets HTTP 429 with a sentence saying when to try again, and nothing is started. A stranger can therefore use up the day. To run a demonstration regardless, raise the day's ceiling on Azure with one command and put it back with a second (each starts a new revision, about a minute):
+>
+> ```bash
+> az containerapp update -g rg-claimsai-dev -n ca-claimsai-dev-backend --set-env-vars RATE_LIMIT__DAILY_CEILING=100
+> # … the demonstration …
+> az containerapp update -g rg-claimsai-dev -n ca-claimsai-dev-backend --set-env-vars RATE_LIMIT__DAILY_CEILING=30
+> ```
+>
+> Add `RATE_LIMIT__PER_CALLER_LIMIT=20 RATE_LIMIT__PER_CALLER_DAILY_LIMIT=50` to the first command for a long session from one address, and `RATE_LIMIT__PER_CALLER_LIMIT=5 RATE_LIMIT__PER_CALLER_DAILY_LIMIT=12` to the second. The day's count is kept while the ceiling is raised, so putting it back restores the real position. On Render the same variables are set in the dashboard. The settings and their defaults are in `backend/settings.yaml.template` under `rate_limit`; the next Bicep pass sets every value from `infra/bicep/main.bicepparam`.
+
 The guardrail scenario reproduces **deterministically**: the seeded claim drives a demo fixture (a planted hallucinated endorsement) that the Guardrail's regex catches without relying on model non-determinism. The audit trail records `demo_fixture: true`, so the affordance is auditable, not hidden. (See [`docs/design-decisions.md`](docs/design-decisions.md).)
 
 ## Azure deployment

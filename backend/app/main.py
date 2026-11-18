@@ -24,10 +24,13 @@ from contextlib import asynccontextmanager
 
 import fastapi
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.api import api_router
 from backend.app.api.health import health_router
+from backend.app.api.limits import limit_refusal_handler
 from backend.app.escalation import EscalationPolicy
+from backend.app.limits import LimitRefusal, UsageLimiter
 from backend.app.logging.setup import configure_logging
 from backend.app.mcp import ActivityBus, ToolCallRecorder, build_mcp_server, mount_mcp
 from backend.app.orchestrator import PipelineEventBus
@@ -56,6 +59,9 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
     # shape on every deployment.
     app.state.activity_bus = ActivityBus(queue_maxsize=cfg.pipeline.event_queue_maxsize)
     app.state.mcp_recorder = ToolCallRecorder(settings=cfg, bus=app.state.activity_bus)
+    # Prompt 34: remove earlier days' usage salts and counters. The limiter
+    # itself is built in `create_app`, so it exists even where no lifespan runs.
+    await run_in_threadpool(app.state.usage_limiter.clean_up)
     if app.state.mcp_mounted:
         # The SDK's session manager must run for the lifetime of the host app;
         # a mounted sub-application's own lifespan never runs ("the line
@@ -102,6 +108,7 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
         allow_headers=["*"],
     )
 
+    _install_usage_limiter(app, cfg)
     app.include_router(health_router)
     app.include_router(api_router)
 
@@ -117,6 +124,17 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
     configure_logging(cfg.log_level)
 
     return app
+
+
+def _install_usage_limiter(app: fastapi.FastAPI, cfg: Settings) -> None:
+    """
+    The cap on model calls (Prompt 34). Every entry point that causes a model
+    call reserves an action through this limiter before it does anything
+    else; a refusal becomes the 429 / 503 through the handler registered here.
+    Built at construction, not in the lifespan, so it exists wherever the app does.
+    """
+    app.state.usage_limiter = UsageLimiter(cfg)
+    app.add_exception_handler(LimitRefusal, limit_refusal_handler)
 
 
 # Module-level instance for `uv run uvicorn backend.app.main:app`.

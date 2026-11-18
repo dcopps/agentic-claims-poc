@@ -97,6 +97,28 @@ param staticWebAppLocation string = 'eastus2'
 @description('Adjuster sampling temperature for the deployed backend (LLM__ADJUSTER_TEMPERATURE).')
 param adjusterTemperature string = '0'
 
+// The cap on model calls (Prompt 34). Each is the string form of a
+// `rate_limit` setting in backend/settings.py; the defaults here are that
+// file's defaults, so a deployment with no parameter file is limited the same.
+@description('Whether the usage limits are enforced (RATE_LIMIT__ENABLED).')
+@allowed(['true', 'false'])
+param rateLimitEnabled string = 'true'
+
+@description('Model-calling actions one caller may start in a period (RATE_LIMIT__PER_CALLER_LIMIT).')
+param rateLimitPerCallerLimit string = '5'
+
+@description('The per-caller period in seconds (RATE_LIMIT__PER_CALLER_PERIOD_S).')
+param rateLimitPerCallerPeriodSeconds string = '600'
+
+@description('Model-calling actions one caller may start in a UTC day (RATE_LIMIT__PER_CALLER_DAILY_LIMIT).')
+param rateLimitPerCallerDailyLimit string = '12'
+
+@description('Model-calling actions all callers may start in a UTC day (RATE_LIMIT__DAILY_CEILING).')
+param rateLimitDailyCeiling string = '30'
+
+@description('Proxies in front of the backend; 0 trusts no forwarding header (RATE_LIMIT__TRUSTED_PROXY_HOPS). Measure before raising.')
+param rateLimitTrustedProxyHops string = '0'
+
 // Deterministic per resource group, so redeploys produce the same names.
 var suffix = take(uniqueString(resourceGroup().id), 5)
 var base = '${namePrefix}-${environmentName}'
@@ -220,6 +242,12 @@ module containerApps 'modules/containerapps.bicep' = {
     corsAllowedOrigins: corsOrigins
     appInsightsConnectionString: appInsights.outputs.connectionString
     adjusterTemperature: adjusterTemperature
+    rateLimitEnabled: rateLimitEnabled
+    rateLimitPerCallerLimit: rateLimitPerCallerLimit
+    rateLimitPerCallerPeriodSeconds: rateLimitPerCallerPeriodSeconds
+    rateLimitPerCallerDailyLimit: rateLimitPerCallerDailyLimit
+    rateLimitDailyCeiling: rateLimitDailyCeiling
+    rateLimitTrustedProxyHops: rateLimitTrustedProxyHops
     deployerPrincipalId: deployerIdentity.outputs.principalId
     cpu: containerCpu
     memory: containerMemory

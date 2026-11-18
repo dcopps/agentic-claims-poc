@@ -123,6 +123,22 @@ export function ErrorBanner({ message }: { message: string }) {
   )
 }
 
+// The usage limit's refusal (Prompt 34): the backend's sentence as it stands.
+// Amber, not red: nothing failed, the visitor is being asked to wait. Still an
+// alert, so a screen reader announces it where the button was pressed.
+export function LimitNotice({ message, children }: { message: string; children?: ReactNode }) {
+  return (
+    <div
+      role="alert"
+      data-testid="limit-notice"
+      className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+    >
+      {message}
+      {children && <> {children}</>}
+    </div>
+  )
+}
+
 export function JsonBlock({ value }: { value: unknown }) {
   return (
     <pre className="max-h-80 overflow-auto rounded bg-slate-900 p-3 font-mono text-xs text-slate-100">

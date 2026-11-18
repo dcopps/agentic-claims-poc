@@ -13,6 +13,7 @@ import { guideCopy } from '../copy/guide'
 import { claimStatusLabel, claimTypeLabel } from '../copy/labels'
 import { disabledClosed, tooltips } from '../copy/tooltips'
 import { useClaims } from '../hooks/queries'
+import { runStartErrorKey, toRunStartError } from './runStartError'
 
 // The statuses after which a strict re-run is offered. `aborted` is not among
 // them: a claim is stored `aborted` only by a person's rejection, and a decided
@@ -71,10 +72,7 @@ function useRunTrigger(onStarted: () => unknown): Trigger {
     post
       .then(() => onStarted())
       .catch((err: unknown) => {
-        queryClient.setQueryData(
-          ['runError', cid],
-          err instanceof Error ? err.message : String(err),
-        )
+        queryClient.setQueryData(runStartErrorKey(cid), toRunStartError(err))
       })
   }
 }

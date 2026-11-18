@@ -35,6 +35,7 @@ from backend.app.api.pipeline import (
 )
 from backend.app.audit import AuditRepository, verify_chain
 from backend.app.claims import ClaimRecord, ClaimsRepository, ClaimStatus
+from backend.app.limits import Caller, LimitRefusal, UsageLimiter, labelled_caller, reserved
 from backend.app.mcp.explain import agent_rows, chain_report, compose_explanation, strip_prompts
 from backend.app.mcp.instrument import ToolCall, not_found, run_logged
 from backend.app.mcp.models import (
@@ -93,6 +94,18 @@ class _Deps:
     def event_bus(self) -> PipelineEventBus:
         bus: PipelineEventBus = self._app.state.event_bus
         return bus
+
+    @property
+    def limiter(self) -> UsageLimiter:
+        limiter: UsageLimiter = self._app.state.usage_limiter
+        return limiter
+
+    @property
+    def caller(self) -> Caller:
+        # A tool body has no request and so no address. The token's label is
+        # the caller: not personal data, and one holder of the shared token is
+        # one caller for the usage limits.
+        return labelled_caller(f"mcp:{self.settings.mcp.token_label}")
 
     def factory(self) -> OrchestratorFactory:
         return make_orchestrator_factory(self._app)
@@ -264,21 +277,38 @@ def _register_action_tool(server: MCPServer, deps: _Deps) -> None:
         Guardrail) and run the pipeline on it, returning the outcome and the run's
         correlation id. Pass claim_id to re-run an existing claim that carries that
         scenario's tag instead of submitting a new one; a claim a person has approved or
-        rejected is closed and refused. The only tool that changes anything."""
+        rejected is closed and refused. The demonstration limits how many runs may be
+        started in a day; when the limit is reached the tool answers limit_reached and
+        nothing is run. The only tool that changes anything."""
         call = ToolCall("run_scenario", {"name": name, "claim_id": _optional_id(claim_id)})
 
-        async def body() -> ScenarioRun:
-            claim = await run_in_threadpool(_prepare_scenario_claim, deps.settings, name, claim_id)
-            correlation_id = uuid4()
-            call.target = _run_target(correlation_id)
-            result = await execute_run(
-                deps.factory()(_SCENARIO_VARIANT),
-                claim.claim_id,
-                correlation_id,
-                _SCENARIO_VARIANT,
-                deps.event_bus,
-            )
+        async def run() -> ScenarioRun:
+            # The usage limit comes before the claim is submitted (Prompt 34):
+            # a refused call must write no claim. A scenario refused afterwards
+            # (not scripted, closed, in flight) leaves unconfirmed and costs nothing.
+            async with reserved(deps.limiter, deps.caller, "mcp.run_scenario") as reservation:
+                claim = await run_in_threadpool(
+                    _prepare_scenario_claim, deps.settings, name, claim_id
+                )
+                correlation_id = uuid4()
+                call.target = _run_target(correlation_id)
+                reservation.confirm()
+                result = await execute_run(
+                    deps.factory()(_SCENARIO_VARIANT),
+                    claim.claim_id,
+                    correlation_id,
+                    _SCENARIO_VARIANT,
+                    deps.event_bus,
+                )
             return _scenario_run(name, result)
+
+        async def body() -> ScenarioRun:
+            try:
+                return await run()
+            except LimitRefusal as refusal:
+                # The same sentence the API's 429 carries, in the tool's
+                # `code: message` style, recorded like any other refusal.
+                raise ToolError(f"{refusal.code}: {refusal.detail}") from refusal
 
         return await deps.logged(call, body)
 

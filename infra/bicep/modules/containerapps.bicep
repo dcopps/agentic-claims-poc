@@ -52,6 +52,24 @@ param appInsightsConnectionString string
 @description('Adjuster sampling temperature as the LLM__ADJUSTER_TEMPERATURE setting string (Phase 9.2.1).')
 param adjusterTemperature string
 
+@description('RATE_LIMIT__ENABLED: whether the cap on model calls is enforced (Prompt 34).')
+param rateLimitEnabled string
+
+@description('RATE_LIMIT__PER_CALLER_LIMIT: actions one caller may start in a period.')
+param rateLimitPerCallerLimit string
+
+@description('RATE_LIMIT__PER_CALLER_PERIOD_S: the per-caller period in seconds.')
+param rateLimitPerCallerPeriodSeconds string
+
+@description('RATE_LIMIT__PER_CALLER_DAILY_LIMIT: actions one caller may start in a UTC day.')
+param rateLimitPerCallerDailyLimit string
+
+@description('RATE_LIMIT__DAILY_CEILING: actions all callers may start in a UTC day.')
+param rateLimitDailyCeiling string
+
+@description('RATE_LIMIT__TRUSTED_PROXY_HOPS: proxies in front of the backend; 0 trusts no forwarding header.')
+param rateLimitTrustedProxyHops string
+
 @description('Principal id of the deployer identity that updates the app image.')
 param deployerPrincipalId string
 
@@ -186,6 +204,15 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
             // Phase 9.2.1: the deployed Adjuster runs at temperature 0 so the scripted
             // scenarios hand the Guardrail stable text. The committed default stays 0.2.
             { name: 'LLM__ADJUSTER_TEMPERATURE', value: adjusterTemperature }
+            // Prompt 34: the cap on model calls. Plain values, none a secret. The
+            // daily ceiling is the one an operator raises for a demonstration day
+            // (README, Before a demo); the next Bicep pass puts it back.
+            { name: 'RATE_LIMIT__ENABLED', value: rateLimitEnabled }
+            { name: 'RATE_LIMIT__PER_CALLER_LIMIT', value: rateLimitPerCallerLimit }
+            { name: 'RATE_LIMIT__PER_CALLER_PERIOD_S', value: rateLimitPerCallerPeriodSeconds }
+            { name: 'RATE_LIMIT__PER_CALLER_DAILY_LIMIT', value: rateLimitPerCallerDailyLimit }
+            { name: 'RATE_LIMIT__DAILY_CEILING', value: rateLimitDailyCeiling }
+            { name: 'RATE_LIMIT__TRUSTED_PROXY_HOPS', value: rateLimitTrustedProxyHops }
           ]
           probes: probes
         }

@@ -53,6 +53,7 @@ export function GuidePage() {
               <Sentence segments={sentence} />
             </p>
           ))}
+          <p data-testid="try-limit">{guideCopy.tryLimit}</p>
         </div>
       </Card>
 

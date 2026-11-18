@@ -529,6 +529,55 @@ class MCPSettings(BaseModel):
         return self
 
 
+# The cap on model calls (Prompt 34). The numbers come from the measured cost
+# of a run: 223 model calls cost under one US dollar, so a four-call run costs
+# under $0.018, and 30 runs a day for a 31-day month cost under $16.74 — inside
+# the $20 monthly limit set at the model provider.
+_DEFAULT_DAILY_CEILING = 30
+# Three scripted scenarios, a strict re-run and a probe make five: a visitor
+# exploring does not meet this, a script does at once.
+_DEFAULT_PER_CALLER_LIMIT = 5
+_DEFAULT_PER_CALLER_PERIOD_S = 600
+# No one caller may use more than this much of the day's ceiling, so a patient
+# caller cannot spend the whole day's allowance alone.
+_DEFAULT_PER_CALLER_DAILY_LIMIT = 12
+# More proxies than this in front of the backend is a misconfiguration, and
+# every extra hop trusted is one more header entry a caller could forge.
+_MAX_TRUSTED_PROXY_HOPS = 5
+_SECONDS_PER_DAY = 86_400
+
+
+class RateLimitSettings(BaseModel):
+    """
+    The cap on model calls (Prompt 34): how many model-calling actions one
+    caller, and everyone together, may start.
+
+    Strategy: safe when nothing is set. The limits are on, at the numbers the
+    cost arithmetic supports, and no forwarding header is trusted
+    (`trusted_proxy_hops = 0`), so a deployment that receives the code and no
+    configuration is limited more strictly than intended, never less. A limit
+    of zero refuses every action. `enabled = false` is the one deliberate way
+    to run without limits, and it never touches the database.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    # Model-calling actions one caller may start in `per_caller_period_s`.
+    per_caller_limit: int = Field(default=_DEFAULT_PER_CALLER_LIMIT, ge=0)
+    per_caller_period_s: int = Field(
+        default=_DEFAULT_PER_CALLER_PERIOD_S, ge=60, le=_SECONDS_PER_DAY
+    )
+    # Model-calling actions one caller may start in a UTC day.
+    per_caller_daily_limit: int = Field(default=_DEFAULT_PER_CALLER_DAILY_LIMIT, ge=0)
+    # Model-calling actions all callers together may start in a UTC day.
+    daily_ceiling: int = Field(default=_DEFAULT_DAILY_CEILING, ge=0)
+    # How many proxies stand in front of the backend. The caller's address is
+    # the `X-Forwarded-For` entry this many places from the right; 0 ignores
+    # the header and uses the connection's own peer address.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=_MAX_TRUSTED_PROXY_HOPS)
+
+
 class AdjusterSettings(BaseModel):
     """
     Adjuster-agent configuration.
@@ -653,6 +702,9 @@ class Settings(BaseSettings):
 
     # Phase 10 sub-models.
     mcp: MCPSettings = Field(default_factory=MCPSettings)
+
+    # Prompt 34 sub-models.
+    rate_limit: RateLimitSettings = Field(default_factory=RateLimitSettings)
 
     @model_validator(mode="before")
     @classmethod

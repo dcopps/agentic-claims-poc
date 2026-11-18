@@ -45,7 +45,13 @@ from backend.app.logging.api_logger import APIAgentName, APILogger
 from backend.app.main import create_app
 from backend.app.prompts import PromptLoader
 from backend.db.connection import open_connection
-from backend.settings import Settings
+from backend.settings import RateLimitSettings, Settings
+
+# The cap on model calls (Prompt 34) ships switched on. The suite starts runs
+# and probes freely, and many tests build the app with no database behind it,
+# so the suite's default is off; the limit tests switch it on explicitly
+# through `limited_settings`. Set at import, before any `Settings()` is built.
+os.environ.setdefault("RATE_LIMIT__ENABLED", "false")
 
 
 @pytest.fixture()
@@ -206,8 +212,8 @@ def migrated_db(db_settings: Settings) -> Settings:
 @pytest.fixture()
 def clean_db(migrated_db: Settings) -> Iterator[psycopg.Connection]:
     """
-    Yield a fresh connection with every mutable table truncated (Phase 1 tables
-    plus the Phase 10 tool-call log).
+    Yield a fresh connection with every mutable table truncated (Phase 1 tables,
+    the Phase 10 tool-call log and the Prompt 34 usage tables).
 
     `RESTART IDENTITY` resets the `audit_log.audit_id` sequence so
     chain-hash assertions across tests aren't sensitive to the order
@@ -226,11 +232,29 @@ def clean_db(migrated_db: Settings) -> Iterator[psycopg.Connection]:
     with open_connection(migrated_db) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "TRUNCATE TABLE policy_chunks, audit_log, claims, mcp_tool_calls "
-                "RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE policy_chunks, audit_log, claims, mcp_tool_calls, "
+                "usage_counters, usage_salts RESTART IDENTITY CASCADE"
             )
         conn.commit()
         yield conn
+
+
+@pytest.fixture()
+def limited_settings(migrated_db: Settings) -> Callable[..., Settings]:
+    """
+    Build Settings with the cap on model calls switched on (Prompt 34).
+
+    Keyword arguments override the `rate_limit` fields, so a test states only
+    the limits it is about: `limited_settings(per_caller_limit=1)`.
+    """
+
+    def build(**overrides: object) -> Settings:
+        limits = migrated_db.rate_limit.model_copy(update={"enabled": True, **overrides})
+        # Re-validate so a test cannot run against bounds the settings refuse.
+        validated = RateLimitSettings.model_validate(limits.model_dump())
+        return migrated_db.model_copy(update={"rate_limit": validated})
+
+    return build
 
 
 # --------------------------------------------------------------------------- #

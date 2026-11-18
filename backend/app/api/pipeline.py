@@ -21,7 +21,10 @@ Status-code policy: a run that ends `settled`, `awaiting_human`, or `aborted`
 the typed body. Only request-level failures use 4xx — an unknown claim id is a
 pre-flight 404 (so a bad request never writes a started/aborted audit pair), a
 claim a person has approved or rejected is a 409 (closed to further runs,
-Prompt 31), and a malformed path UUID is FastAPI's automatic 422.
+Prompt 31), and a malformed path UUID is FastAPI's automatic 422. Before any of
+those, `run` and `replay` reserve one model-calling action (Prompt 34): a caller
+over a usage limit gets 429, or 503 when the count cannot be checked, and a
+request refused afterwards for another reason gives its action back.
 """
 
 from __future__ import annotations
@@ -36,7 +39,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.api.limits import get_caller, get_usage_limiter
 from backend.app.claims import ClaimRecord, ClaimsRepository
+from backend.app.limits import Caller, UsageLimiter, reserved
 from backend.app.orchestrator import (
     PipelineEventBus,
     PipelineOrchestrator,
@@ -131,13 +136,20 @@ async def run_pipeline(
     registry: VariantRegistry = Depends(get_variant_registry),
     bus: PipelineEventBus = Depends(get_event_bus),
     settings: Settings = Depends(get_settings),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> PipelineResult:
     """Run the pipeline for `claim_id` (optionally under a variant)."""
-    claim = await _require_known_claim(settings, claim_id)
-    _require_known_variant(registry, variant)
-    _require_open_claim(claim)
-    await _reject_if_active(settings, claim_id)
-    return await execute_run(factory(variant), claim_id, correlation_id, variant, bus)
+    # The usage limit is taken first (Prompt 34): a caller over a limit is
+    # refused before any check that would reveal whether the claim exists.
+    # Leaving this block before `confirm()` gives the action back.
+    async with reserved(limiter, caller, "pipeline.run") as reservation:
+        claim = await _require_known_claim(settings, claim_id)
+        _require_known_variant(registry, variant)
+        _require_open_claim(claim)
+        await _reject_if_active(settings, claim_id)
+        reservation.confirm()
+        return await execute_run(factory(variant), claim_id, correlation_id, variant, bus)
 
 
 @pipeline_router.post("/replay/{claim_id}", response_model=PipelineResult)
@@ -149,6 +161,8 @@ async def replay_pipeline(
     registry: VariantRegistry = Depends(get_variant_registry),
     bus: PipelineEventBus = Depends(get_event_bus),
     settings: Settings = Depends(get_settings),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> PipelineResult:
     """
     Re-process a claim under a variant.
@@ -157,12 +171,15 @@ async def replay_pipeline(
     replay) and mints a fresh correlation_id so the prior run is never
     overwritten; both runs sit side-by-side in the audit vault.
     """
-    claim = await _require_known_claim(settings, claim_id)
-    _require_known_variant(registry, variant)
-    _require_open_claim(claim)
-    await _require_prior_terminal_run(settings, claim_id)
-    await _reject_if_active(settings, claim_id)
-    return await execute_run(factory(variant), claim_id, correlation_id, variant, bus)
+    # Usage limit first, given back unless the run starts — as in `run_pipeline`.
+    async with reserved(limiter, caller, "pipeline.replay") as reservation:
+        claim = await _require_known_claim(settings, claim_id)
+        _require_known_variant(registry, variant)
+        _require_open_claim(claim)
+        await _require_prior_terminal_run(settings, claim_id)
+        await _reject_if_active(settings, claim_id)
+        reservation.confirm()
+        return await execute_run(factory(variant), claim_id, correlation_id, variant, bus)
 
 
 @pipeline_router.get("/stream/{correlation_id}")

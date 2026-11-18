@@ -23,12 +23,28 @@ export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 // only read `.message` are unchanged: it is still the backend's detail.
 export class ApiError extends Error {
   readonly status: number
+  // True when the message is the backend's own `detail`, false when the
+  // response carried none and the message is the bare status line.
+  readonly fromBackend: boolean
 
-  constructor(status: number, detail: string) {
+  constructor(status: number, detail: string, fromBackend = false) {
     super(detail)
     this.name = 'ApiError'
     this.status = status
+    this.fromBackend = fromBackend
   }
+}
+
+const TOO_MANY_REQUESTS = 429
+const SERVICE_UNAVAILABLE = 503
+
+// Whether a failure is the backend's usage limit speaking (Prompt 34): a 429,
+// or a 503 that carries the backend's own sentence. A 503 with no detail is a
+// proxy or a waking server, which is a fault, not a limit. The sentence itself
+// is the backend's; no limit wording is written in the frontend.
+export function isLimitRefusal(err: unknown): err is ApiError {
+  if (!(err instanceof ApiError)) return false
+  return err.status === TOO_MANY_REQUESTS || (err.status === SERVICE_UNAVAILABLE && err.fromBackend)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -40,13 +56,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // Surface the backend's detail message so the UI can show why a request
     // failed (a 409 active-run, a 422 validation error, etc.).
     let detail = `${res.status} ${res.statusText}`
+    let fromBackend = false
     try {
       const body = await res.json()
-      if (body?.detail) detail = typeof body.detail === 'string' ? body.detail : detail
+      if (typeof body?.detail === 'string' && body.detail) {
+        detail = body.detail
+        fromBackend = true
+      }
     } catch {
       // non-JSON error body — keep the status line
     }
-    throw new ApiError(res.status, detail)
+    throw new ApiError(res.status, detail, fromBackend)
   }
   return (await res.json()) as T
 }

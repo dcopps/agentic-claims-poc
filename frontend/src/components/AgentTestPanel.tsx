@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { testAgent } from '../api/client'
-import { Button, Card, JsonBlock } from './ui'
+import { isLimitRefusal, testAgent } from '../api/client'
+import { Button, Card, JsonBlock, LimitNotice } from './ui'
 
 // One agent's test-bench panel. The request body is a JSON textarea (pre-filled
 // with a valid sample); submit posts to the agent's test endpoint and renders the
@@ -20,16 +20,21 @@ export function AgentTestPanel({
   const [body, setBody] = useState(sample)
   const [result, setResult] = useState<unknown>(null)
   const [error, setError] = useState<string | null>(null)
+  // The usage limit's refusal (Prompt 34) is shown as the backend's sentence in
+  // the notice style, apart from a request that failed.
+  const [limit, setLimit] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const run = async () => {
     setError(null)
+    setLimit(null)
     setBusy(true)
     try {
       const parsed = JSON.parse(body)
       setResult(await testAgent(agent, parsed))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (isLimitRefusal(err)) setLimit(err.message)
+      else setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -46,6 +51,11 @@ export function AgentTestPanel({
         onChange={(e) => setBody(e.target.value)}
       />
       {error && <p className="mt-1 text-sm text-red-600">{error}</p>}
+      {limit && (
+        <div className="mt-1">
+          <LimitNotice message={limit} />
+        </div>
+      )}
       <div className="mt-2">
         <Button onClick={run} disabled={busy}>
           {busy ? 'Running…' : `Run ${label}`}

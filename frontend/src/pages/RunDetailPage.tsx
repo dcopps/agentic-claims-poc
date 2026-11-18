@@ -4,7 +4,7 @@ import type { AuditEntry, FiredRule, PipelineEvent, PipelineResult } from '../ap
 import { AgentCard, type CardState } from '../components/AgentCard'
 import { ClaimLine } from '../components/ClaimLine'
 import { DecisionSummary } from '../components/DecisionCard'
-import { Card, CopyButton, ErrorBanner, StatusBadge } from '../components/ui'
+import { Card, CopyButton, ErrorBanner, LimitNotice, StatusBadge } from '../components/ui'
 import { WakingNotice } from '../components/WakingNotice'
 import { integrationsCopy } from '../copy/integrations'
 import { runStatusLabel, variantLabel } from '../copy/labels'
@@ -23,6 +23,7 @@ import {
   deriveStatus,
   deriveVariant,
 } from './runDerivation'
+import { type RunStartError, runStartErrorKey } from './runStartError'
 
 // The run page reads the audit rows first and the live stream second
 // (runDerivation.ts), so a run reads the same while it happens and afterwards.
@@ -90,9 +91,9 @@ function headerFacts(rows: AuditEntry[], events: PipelineEvent[], run?: Pipeline
 // Subscribe to the run-scoped error the ClaimsPage trigger writes on a POST
 // failure (fix #6). enabled:false — nothing fetches; this only re-renders when
 // setQueryData(['runError', cid], …) fires.
-function useRunError(correlationId: string): string | null | undefined {
-  return useQuery<string | null>({
-    queryKey: ['runError', correlationId],
+function useRunError(correlationId: string): RunStartError | null | undefined {
+  return useQuery<RunStartError | null>({
+    queryKey: runStartErrorKey(correlationId),
     queryFn: async () => null,
     enabled: false,
   }).data
@@ -124,20 +125,30 @@ function AgentCards({ cards, rows, variant }: AgentCardsProps) {
 }
 
 interface RunNoticesProps {
-  runError?: string | null
+  runError?: RunStartError | null
   abort: AbortInfo | null
   awaiting: boolean
   notFound: boolean
 }
 
-// The banners and hints between the header and the cards: a POST that failed,
-// an abort (from the audit row or the live event, in the same words as the
+// The banners and hints between the header and the cards: a POST that failed
+// (the usage limit's refusal as the backend's sentence alone, with the way
+// back, Prompt 34), an abort (from the audit row or the live event, in the same words as the
 // failed card), the awaiting hint for a run started here, "Run not found" for
 // an id nothing has recorded.
 function RunNotices({ runError, abort, awaiting, notFound }: RunNoticesProps) {
   return (
     <>
-      {runError && <ErrorBanner message={`Could not start the run: ${runError}`} />}
+      {runError && !runError.limitReached && (
+        <ErrorBanner message={`Could not start the run: ${runError.message}`} />
+      )}
+      {runError?.limitReached && (
+        <LimitNotice message={runError.message}>
+          <Link to="/" className="text-blue-700 hover:underline">
+            {runCopy.backToClaims}
+          </Link>
+        </LimitNotice>
+      )}
       {abort && (
         <ErrorBanner
           message={runCopy.aborted(

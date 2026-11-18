@@ -38,6 +38,21 @@ param staticWebAppLocation = 'eastus2'
 // work). Render carries the same value as a dashboard environment variable.
 param adjusterTemperature = '0'
 
+// Prompt 34: the cap on model calls. 5 model-calling actions per caller in 10
+// minutes, no caller more than 12 in a day, 30 a day across everyone: at the
+// measured cost of a run (under $0.018) 30 a day for a month stays under the
+// $20 monthly limit set at the model provider. Render runs on the same
+// defaults from backend/settings.py.
+param rateLimitEnabled = 'true'
+param rateLimitPerCallerLimit = '5'
+param rateLimitPerCallerPeriodSeconds = '600'
+param rateLimitPerCallerDailyLimit = '12'
+param rateLimitDailyCeiling = '30'
+// 0 until the number of proxies in front of the Container App has been
+// measured from the limiter's log line; a value one too high would let a
+// caller forge the address the per-caller limits are counted against.
+param rateLimitTrustedProxyHops = '0'
+
 // Secrets and machine-specific values — from the environment only.
 param postgresAdminPassword = readEnvironmentVariable('POSTGRES_ADMIN_PASSWORD')
 param anthropicApiKey = readEnvironmentVariable('ANTHROPIC_API_KEY')

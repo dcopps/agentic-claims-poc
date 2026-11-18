@@ -118,6 +118,14 @@ Azure restarts a stopped Flexible Server after seven days (observed: stopped 1 O
 
 The scripts change `minReplicas` outside Bicep. A later `what-if` will report that one property as drift unless `minReplicas` in `main.bicepparam` matches the current state.
 
+## The cap on model calls (Prompt 34)
+
+Six plain parameters in `main.bicepparam` (`rateLimitEnabled`, `rateLimitPerCallerLimit`, `rateLimitPerCallerPeriodSeconds`, `rateLimitPerCallerDailyLimit`, `rateLimitDailyCeiling`, `rateLimitTrustedProxyHops`) become the Container App's `RATE_LIMIT__*` environment values. None is a secret. The counts live in the database (`usage_counters`, `usage_salts`, migration `0004_usage_limits`), so they survive a restart and a scale to zero.
+
+`rateLimitTrustedProxyHops` is the number of proxies in front of the backend. The caller's address is read from that many places from the right of `X-Forwarded-For`; `0` ignores the header. **Measure it before raising it:** every decision the limiter makes is logged on `backend.app.limits` with `forwarded_entries`, the number of entries the header carried (never an address), and a value one too high would let a caller forge the address the per-caller limits count against. A value too low is safe: every visitor shares one per-caller count.
+
+To raise the day's ceiling for a demonstration without a Bicep pass, and to put it back, use the two `az containerapp update --set-env-vars` commands in the top-level README (*Usage limits*). A Bicep pass afterwards sets every value from the parameter file.
+
 ## Tear down
 
 ```bash

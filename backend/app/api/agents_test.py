@@ -5,8 +5,9 @@ Each endpoint builds the agent (honouring an optional `?variant=`) and calls its
 non-audit `probe` method: the agent runs its prompt → LLM → parse path and returns
 the typed output plus LLM-call metadata. **No audit entry is written** and no claim
 is touched — the test bench is for development and demo exploration, distinct from
-production-shaped claim runs. The only side effect is the APILogger record that
-`provider.complete` already emits.
+production-shaped claim runs. The only side effects are the APILogger record that
+`provider.complete` already emits and one action counted against the usage limits
+(Prompt 34), which are checked before anything else: 429 when a limit is met.
 
 Because these make real LLM calls, their happy-path tests are gated
 (`RUN_LLM_E2E_TESTS=1`); the guard tests (malformed body → 422, unknown variant →
@@ -33,8 +34,10 @@ from backend.app.agents.guardrail import Guardrail
 from backend.app.agents.guardrail_models import GuardrailOutput
 from backend.app.agents.validator import Validator, default_embedder
 from backend.app.agents.validator_models import RetrievedChunk, ValidatorVerdict
+from backend.app.api.limits import get_caller, get_usage_limiter
 from backend.app.api.pipeline import get_settings, get_variant_registry
 from backend.app.claims import ClaimType
+from backend.app.limits import Caller, UsageLimiter
 from backend.app.llm import get_provider
 from backend.app.llm.provider import LLMProvider
 from backend.app.orchestrator.variant_factory import (
@@ -145,6 +148,11 @@ class AgentPromptView(BaseModel):
 # Endpoints
 # --------------------------------------------------------------------------- #
 
+# Each of the four probes makes one paid model call, so each reserves one
+# model-calling action as its first statement (Prompt 34) and confirms it
+# immediately before the call. A probe refused first for another reason (an
+# unknown variant) leaves the block unconfirmed, which gives the action back.
+
 
 @agents_test_router.post("/test/doc-parser", response_model=DocParserTestResult)
 def test_doc_parser(
@@ -152,10 +160,14 @@ def test_doc_parser(
     variant: str = "default",
     settings: Settings = Depends(get_settings),
     registry: VariantRegistry = Depends(get_variant_registry),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> DocParserTestResult:
-    cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
-    agent = DocParser.with_defaults(cfg, provider=_provider(settings, cfg, "doc_parser"))
-    output, meta = agent.parse(body.narrative)
+    with limiter.reserve(caller, "agents.test.doc_parser") as reservation:
+        cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
+        agent = DocParser.with_defaults(cfg, provider=_provider(settings, cfg, "doc_parser"))
+        reservation.confirm()
+        output, meta = agent.parse(body.narrative)
     return DocParserTestResult(output=output, meta=_meta(meta))
 
 
@@ -165,9 +177,13 @@ def test_validator(
     variant: str = "default",
     settings: Settings = Depends(get_settings),
     registry: VariantRegistry = Depends(get_variant_registry),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> ValidatorTestResult:
-    agent = _validator_for(settings, registry, variant)  # raises 404 on bad variant
-    verdict, chunks, meta = agent.assess(body.narrative)
+    with limiter.reserve(caller, "agents.test.validator") as reservation:
+        agent = _validator_for(settings, registry, variant)  # raises 404 on bad variant
+        reservation.confirm()
+        verdict, chunks, meta = agent.assess(body.narrative)
     return ValidatorTestResult(output=verdict, retrieved_chunks=chunks, meta=_meta(meta))
 
 
@@ -177,10 +193,14 @@ def test_adjuster(
     variant: str = "default",
     settings: Settings = Depends(get_settings),
     registry: VariantRegistry = Depends(get_variant_registry),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> AdjusterTestResult:
-    cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
-    agent = Adjuster.with_defaults(cfg, provider=_provider(settings, cfg, "adjuster"))
-    output, meta = agent.estimate(body.doc_parser_output, body.validator_verdict)
+    with limiter.reserve(caller, "agents.test.adjuster") as reservation:
+        cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
+        agent = Adjuster.with_defaults(cfg, provider=_provider(settings, cfg, "adjuster"))
+        reservation.confirm()
+        output, meta = agent.estimate(body.doc_parser_output, body.validator_verdict)
     return AdjusterTestResult(output=output, meta=_meta(meta))
 
 
@@ -190,10 +210,14 @@ def test_guardrail(
     variant: str = "default",
     settings: Settings = Depends(get_settings),
     registry: VariantRegistry = Depends(get_variant_registry),
+    limiter: UsageLimiter = Depends(get_usage_limiter),
+    caller: Caller = Depends(get_caller),
 ) -> GuardrailTestResult:
-    cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
-    agent = Guardrail.with_defaults(cfg, provider=_provider(settings, cfg, "guardrail"))
-    output, meta = agent.check(body.adjuster_output, body.retrieved_chunks)
+    with limiter.reserve(caller, "agents.test.guardrail") as reservation:
+        cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
+        agent = Guardrail.with_defaults(cfg, provider=_provider(settings, cfg, "guardrail"))
+        reservation.confirm()
+        output, meta = agent.check(body.adjuster_output, body.retrieved_chunks)
     return GuardrailTestResult(output=output, meta=_meta(meta))
 
 

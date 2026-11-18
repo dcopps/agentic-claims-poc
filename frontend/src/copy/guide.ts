@@ -161,6 +161,10 @@ export const guideCopy = {
       ', to check every recorded step against its hash.',
     ],
   ],
+  // Said once, so a visitor who meets the usage limit has been told (Prompt 34).
+  tryLimit:
+    'To keep the demonstration’s cost bounded, the system limits how many runs can be started ' +
+    'in a day and by one visitor in a short time.',
   tryMore: [
     [
       'To decide an escalated claim, open it from the Claims list by the claimant’s name, read ' +

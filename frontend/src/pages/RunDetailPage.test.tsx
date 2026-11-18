@@ -116,10 +116,10 @@ describe('RunDetailPage', () => {
   it('shows the closed-claim 409 in the banner with the claimant as the way back', async () => {
     stubFetch([['/api/claims/c1', CLAIM]])
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(
-      ['runError', 'cid-1'],
-      'claim CLM-2026-9BB57A86 was approved by a person and is closed to further runs',
-    )
+    client.setQueryData(['runError', 'cid-1'], {
+      message: 'claim CLM-2026-9BB57A86 was approved by a person and is closed to further runs',
+      limitReached: false,
+    })
     renderWithProviders(<App />, { route: STARTED_HERE, client })
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Could not start the run: claim CLM-2026-9BB57A86 was approved by a person and is closed ' +
@@ -131,11 +131,35 @@ describe('RunDetailPage', () => {
     expect(screen.queryByTestId('run-not-found')).not.toBeInTheDocument()
   })
 
+  // Prompt 34: the usage limit's refusal is the backend's sentence alone, with
+  // the way back to where the button was pressed.
+  it('shows the usage limit’s sentence alone, with a link back to the Claims list', () => {
+    const sentence =
+      'You have started several runs in a short time. Please wait a few minutes and try again.'
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['runError', 'cid-1'], { message: sentence, limitReached: true })
+    renderWithProviders(<App />, { route: STARTED_HERE, client })
+    const notice = screen.getByTestId('limit-notice')
+    expect(notice).toHaveTextContent(`${sentence} Back to the Claims list`)
+    expect(notice).not.toHaveTextContent('Could not start the run')
+    expect(within(notice).getByRole('link', { name: 'Back to the Claims list' })).toHaveAttribute(
+      'href',
+      '/',
+    )
+    // Said once, and neither the waiting hint nor "Run not found" beside it.
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.queryByTestId('awaiting-hint')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-not-found')).not.toBeInTheDocument()
+  })
+
   it('renders an error banner when a run-error was recorded for this correlation id', () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    client.setQueryData(['runError', 'cid-1'], '502 Bad Gateway')
+    client.setQueryData(['runError', 'cid-1'], {
+      message: '502 Bad Gateway',
+      limitReached: false,
+    })
     renderWithProviders(<App />, { route: ROUTE, client })
     expect(screen.getByRole('alert')).toHaveTextContent(/could not start the run: 502/i)
   })

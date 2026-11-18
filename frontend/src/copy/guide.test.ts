@@ -73,6 +73,9 @@ describe('guide copy', () => {
     expect(guideCopy.trySteps).toHaveLength(5)
     for (const step of guideCopy.trySteps) expect(sentenceCount(sentenceText(step))).toBe(1)
     for (const sentence of guideCopy.tryMore) expect(sentenceCount(sentenceText(sentence))).toBe(1)
+    // Prompt 34: one sentence saying the demonstration is limited.
+    expect(sentenceCount(guideCopy.tryLimit)).toBe(1)
+    expect(guideCopy.tryLimit).toContain('limits how many runs can be started')
 
     // The three demo buttons are named exactly as the form renders them.
     expect(sentenceLabels(guideCopy.trySteps[0])).toEqual(demoClaims.map((d) => d.label))
