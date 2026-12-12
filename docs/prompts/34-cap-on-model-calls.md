@@ -1,3 +1,5 @@
+> *Plain-language summary of this phase: see [the build story](README.md#entry-34), entry 34.*
+
 # Prompt 34 — A cap on model calls
 
 ## Why this prompt exists

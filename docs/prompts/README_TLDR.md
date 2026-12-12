@@ -130,3 +130,11 @@ Until now the *Process* button could be pressed on the same claim as often as an
 
 The Audit page is where a visitor goes to see the record behind a decision, and until now it asked for a "correlation id", showed each step by its stored name and a slice of a hash, and opened a record as a block of raw text that ran off the page. Now it names the run by its claim, lists the twenty most recent runs to choose from, accepts the short eight-character id the other pages show, and reads each record as a sentence: "Covered (92% confident)", "Sent to a person: Settlement over the $250,000 ceiling: $920,000", "Rejected by Dermot Copps". A record opens in a viewer of the system's own: the stored record as a tree, the instructions the model was sent on a second tab, and a button that copies the record exactly as stored. The same viewer now sits inside the run page's cards. Finished on Sunday 15 November 2026.
 
+### [33 — Prompt 33: the system measured against three OWASP lists, and attacked on a local copy](README.md#entry-33)
+
+On 18 November 2026 the system was assessed against three OWASP Top 10 lists. The assessment is held back and is not published here until its main fixes are built and deployed; the fixes begin with Prompt 34, the cap on model calls, which is the next entry. This is a holding entry: it carries the number, the title and the date of the full entry, which replaces it when the assessment is published. Written on Wednesday 18 November 2026.
+
+### [34 — Prompt 34: a cap on model calls, so a public site cannot be run up into a bill](README.md#entry-34)
+
+The site is public and has no sign-in, and every run costs paid calls to the model provider; nothing limited how many a visitor could cause. Now the system counts every action that calls a model and refuses the next one when a limit is met: five by one caller in ten minutes, twelve by one caller in a day, thirty a day across everyone. A refused action gets a plain sentence saying when to try again, and nothing is started: no claim, no run, no record. The counts are kept in the database, so they hold while the system sleeps and wakes, and no visitor's network address is stored. It was built in November, deployed in December after a three-week pause, and verified by Dermot on the Azure site in nine steps. Finished on Saturday 12 December 2026.
+

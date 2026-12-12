@@ -1,3 +1,5 @@
+> *Plain-language summary of this phase: see [the build story](README.md#entry-33), entry 33.*
+
 # Prompt 33 — Security assessment against the OWASP Top 10 lists
 
 ## Why this prompt exists

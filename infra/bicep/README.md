@@ -59,6 +59,19 @@ scripts/azure-deploy.sh what-if                    # idempotence
 
 `what-if` always precedes `deploy` on an existing group. The script reads `ANTHROPIC_API_KEY` / `MISTRAL_API_KEY` from the shell or the local `.env`, reuses the Postgres admin password and the MCP shared token already in Key Vault (or generates each on first deploy; Phase 10 — the token is what an MCP client presents as a bearer to `/mcp`, read back with `az keyvault secret show --name mcp-shared-token` when configuring a client, never displayed by the script), discovers the public IP and the signed-in user's object id, and echoes names only — never values.
 
+**Reading the what-if.** It never prints "No changes" for this template. The criterion is *no real changes, verified against live state*, and a clean run reads `6 to modify, about 15 no change, 5 unsupported, 1 to ignore`. Everything below is expected noise; anything else is a real change and is read before `deploy`:
+
+| Resource | Expected noise |
+|---|---|
+| Container App, environment | Live values shown turning into `[reference(...)]` expressions that resolve to the same values (registry server, the Key Vault secret addresses, the CORS value, the Application Insights connection string, the workspace `customerId`); server-set properties shown as deletions (`ingress.exposedPort`, `ingress.traffic`, `runningStatus`, `peerAuthentication`, `peerTrafficConfiguration`) |
+| Registry, Postgres | Server-set properties shown as deletions (`anonymousPullEnabled`, `dataEndpointEnabled`, `encryption`, `azureADAuthenticationAsArmPolicy`; `dataEncryption`, `replica`, `replicationRole`, `storage.iops` / `tier` / `type`) |
+| Application Insights `appi-…` | `Flow_Type: "Bluefield"` and `Request_Source: "rest"` shown as **additions**. The template declares neither and the live resource holds neither; the tool supplies them for this resource type |
+| Static Web App `swa-…` | `branch`, `provider: "GitHub"`, `repositoryUrl`, `deploymentAuthPolicy`, `stableInboundIP`, `trafficSplitting` shown as **deletions**. They are metadata the service and the upload action keep; the template sets only `allowConfigFileUpdates` and `stagingEnvironmentPolicy`, and a pass leaves the rest in place (checked after the passes of 26 October, 2 November and 11 December 2026: the frontend kept serving and kept taking deployments) |
+| Role assignments | 5 *unsupported*: their names depend on identities' ids, known only during deployment |
+| Smart Detection action group | 1 *ignored*: Azure creates it beside Application Insights |
+
+The two rows for Application Insights and the Static Web App were first recorded in the build log's Phase 9.2 entry and confirmed again on 11 December 2026 (Prompt 34).
+
 Parameters you may override in `main.bicepparam`: `minReplicas` (0 = scale to zero, 1 = one warm replica), `containerCpu` / `containerMemory`, `corsAllowedOrigins` (the Static Web App origin is appended automatically), `githubRepository`, `staticWebAppLocation`, Postgres SKU and storage. Changing the prefix or environment name changes every resource name: do it only on a fresh group.
 
 ## Deploy on push (Phase 9.2)
@@ -122,7 +135,7 @@ The scripts change `minReplicas` outside Bicep. A later `what-if` will report th
 
 Six plain parameters in `main.bicepparam` (`rateLimitEnabled`, `rateLimitPerCallerLimit`, `rateLimitPerCallerPeriodSeconds`, `rateLimitPerCallerDailyLimit`, `rateLimitDailyCeiling`, `rateLimitTrustedProxyHops`) become the Container App's `RATE_LIMIT__*` environment values. None is a secret. The counts live in the database (`usage_counters`, `usage_salts`, migration `0004_usage_limits`), so they survive a restart and a scale to zero.
 
-`rateLimitTrustedProxyHops` is the number of proxies in front of the backend. The caller's address is read from that many places from the right of `X-Forwarded-For`; `0` ignores the header. **Measure it before raising it:** every decision the limiter makes is logged on `backend.app.limits` with `forwarded_entries`, the number of entries the header carried (never an address), and a value one too high would let a caller forge the address the per-caller limits count against. A value too low is safe: every visitor shares one per-caller count.
+`rateLimitTrustedProxyHops` is the number of proxies in front of the backend. The caller's address is read from that many places from the right of `X-Forwarded-For`; `0` ignores the header. **Measure it before raising it:** every decision the limiter makes is logged on `backend.app.limits` with `forwarded_entries`, the number of entries the header carried (never an address), and a value one too high would let a caller forge the address the per-caller limits count against. A value too low is safe: every visitor shares one per-caller count. **Measured on 11 December 2026: 1 on Azure** (an ordinary request logged `forwarded_entries: 1`, one with a made-up left-hand entry logged 2, so the Container Apps ingress appends one entry); `main.bicepparam` sets `'1'`. Render was not measured and stays at 0 (register R-29).
 
 To raise the day's ceiling for a demonstration without a Bicep pass, and to put it back, use the two `az containerapp update --set-env-vars` commands in the top-level README (*Usage limits*). A Bicep pass afterwards sets every value from the parameter file.
 

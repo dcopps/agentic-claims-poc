@@ -65,9 +65,22 @@ Both seen by Dermot on the Azure frontend while verifying Prompt 31; recorded he
 
 Phase 9 deploys the prototype to Azure in three sub-phases (prompts 19, 20 and 24; prompt 21 is the 9.2.1 point release, prompt 22 is the 9.2.2 point release, prompt 23 is the plain-language documentation phase): **9.1** foundation (Bicep, Flexible Server, Container Apps, Key Vault, managed identity — **complete**: deployed, bootstrapped and verified on 1 October 2026), **9.2** frontend on Static Web Apps + OIDC deploy on push + Application Insights + the second verification pass through the UI (**complete** 26 October 2026; pass two passed with the Harborline terminal state as a recorded exception — see the Phase 9.2 entry of [`build-log.md`](build-log.md)), **9.3** Azure AI Foundry as a third LLM provider — **moved to *Future work* on 2 November 2026**, when Dermot chose Phase 10 (the MCP server) ahead of it. Render / Vercel / Neon stay up throughout and remain canonical for demos until Azure has passed the three-scenario verification twice.
 
-### Decision: retire Render / Neon? (open since 26 October 2026)
+### Decision: retire Render / Neon? (open since 26 October 2026; decided 11 December 2026 — see the next entry)
 
 The `CLAUDE.md` condition for *considering* retirement is two full passes of the three-scenario verification on Azure. Pass one: 1 October 2026 (headless). Pass two: 26 October 2026, through the Azure frontend — passed for the deployment, with the Harborline auto-approve run ending `awaiting_human` as a recorded exception (a model-behaviour change, not the deployment; see *Findings from the 26 October 2026 verification* above). The condition is met; the decision is open. Retirement is **not** done by 9.2; it is Dermot's decision. What it would remove: the Render web service (Render Standard, **$25 / month** saved), the Neon database, `render.yaml` and the Render-specific README text; the Vercel frontend could stay as a second surface or go with them. What would have to be true first: the Azure deployment is the demo URL in `README.md` and `docs/walkthrough.md`, the deploy-on-push workflows have run green more than once (the backend's first full green run was `2b662da` on 26 October), and the stop/start parking routine is reliable (see the seven-day auto-restart below).
+
+### Retire the Render / Vercel / Neon deployment
+
+**Decided, not yet done.** Dermot decided on 11 December 2026 to retire the Render / Vercel / Neon deployment once the main security fixes are deployed. The reason on the day was cost: Render billed **$50 for November** — a $25 server and a $25 workspace subscription (the entry above counted only the $25 server).
+
+The work, in order:
+
+1. **Back up the Neon data** before anything is removed.
+2. **Update every document** that calls that stack the main deployment, or that refers to runs stored on it.
+3. **Remove the Render-specific configuration** from the repository.
+4. **Point the local `.env` away from Neon.**
+
+Dermot then cancels the services himself.
 
 ### Phase 9 follow-ons (found while planning and deploying 9.1 and 9.2)
 
@@ -78,7 +91,7 @@ The `CLAUDE.md` condition for *considering* retirement is two full passes of the
 - **Frontend deploys on every green CI run.** `deploy-frontend.yml` has no path filter (decided 26 October 2026): `workflow_run` ignores `paths:`, and a Static Web App exposes no deployed commit to diff against. Each run is about ninety seconds and free. If that ever matters, the alternatives are `push` + `paths:` gated by a check-runs poll (costs `checks: read`) or stamping the build with its commit and comparing against the live site.
 - **Cold start with telemetry — measured 28 October 2026: 34.2 s** from zero replicas to the first `/health` on the `2b662da` image (telemetry on), against the 9.1 baseline of 28.0 s. The 6 s difference is not material for a parked demo; the control measurement with `APPLICATIONINSIGHTS_CONNECTION_STRING` cleared was not taken. Closed unless the start-up time becomes a demo problem.
 
-## Next UI phase — Phase 8.7: Demo UI polish (in progress since Prompt 28, 10 November 2026; the Claims page, the run page, the claim page, the re-run rules and the Audit page done; the Agents page next as Prompt 33, then the Integrations page)
+## Next UI phase — Phase 8.7: Demo UI polish (in progress since Prompt 28, 10 November 2026; the Claims page, the run page, the claim page, the re-run rules and the Audit page done; the Agents page next, after the security fixes and not yet numbered, then the Integrations page)
 
 The three scripted scenarios are showable again: the Phase 8.6 deployed verification passed on the `0.8.6.1` build (21 September 2026). Two findings from that run are demo-visible and sit naturally in this phase — see *Findings from the 21 September 2026 verification*. Phase 8.7 exists to lift the demo from *showable* to *portfolio-quality* — the interviewer-visible surface should not leak internal enum values, raw decimals, or unlabelled inputs, and must survive a page refresh.
 
@@ -122,13 +135,20 @@ The three scripted scenarios are showable again: the Phase 8.6 deployed verifica
 
 **For the claim-page iteration — Prompt 30, saved at `prompts/30-claim-page.md` — also from 10 November 2026. Done by Prompt 30 (14 November 2026, `0.10.1.3`):** the claim card in words with every field the record holds, the runs by start time with the outcome in words and *latest* marked, the compare hint and an always-present *Compare selected*, the review panel reading the fired rules first, and a Decision card (and, after the additions, the decision on the run's own page) read from the audit trail; a claim's rejection reads *Rejected*. Evidence: [`prompts/30-claim-page-report.md`](prompts/30-claim-page-report.md); the *Prompt 30* entry of [`build-log.md`](build-log.md); register R-24 and R-25. The record of what was found: the claim page still showed the raw type (`water_damage`), amount (`85000.00`) and status, and lists runs as "default · settled · f8d3cc84" with no time. Runs are newest first already. Show each run with its start time (`started_at` is already in the response) as the link, the outcome in plain words, the variant and the short id; use the Claims page's labels and formatting helpers.
 
+### Findings from the 12 December 2026 verification (Prompt 34; not built)
+
+Both seen by Dermot on the Azure frontend while verifying the cap on model calls; recorded here at his request, not to be built now. Each belongs with its page's next iteration.
+
+- **Agents page: the previous result stays visible under the limit notice.** When a probe on the test bench is refused, the notice shows the sentence, but the result of the last probe that succeeded is still on the page beneath it, so it reads as the answer to the refused one. Clear the result panel when a probe is refused (or mark it as belonging to the earlier probe).
+- **Run page: a refused start still looks like a run.** When *Process* is refused by a limit, the run page shows the sentence and the link back, and also a run id, *View audit log* and four *Waiting* cards, for a run that never started and has no record. On a limit refusal show only the notice and the link back.
+
 ### Routes still un-surveyed
 
-The Phase 6 SPA has six routes. *Claims* was swept by Prompt 28, *Run Detail* by Prompt 29, the claim page and *Human Review* by Prompt 30, *Audit* by Prompt 32; the *Agents* page (Prompt 33) and the *Integrations* page remain. The list as it stood:
+The Phase 6 SPA has six routes. *Claims* was swept by Prompt 28, *Run Detail* by Prompt 29, the claim page and *Human Review* by Prompt 30, *Audit* by Prompt 32; the *Agents* page (not yet numbered; it follows the security fixes) and the *Integrations* page remain. The list as it stood:
 
 - **Run Detail** (`/claims/:id/runs/:correlationId`) — the four-agent live pipeline visualisation; done by Prompt 29 (and its cards show a record through the viewer since Prompt 32)
 - **Audit** (`/audit`) — the audit-log browser; done by Prompt 32 (the JSON-overflow item above closed with it)
-- **Agents** (`/agents`) — the agent test bench — **next, as Prompt 33**; its result panel is the frontend's last `JsonBlock`
+- **Agents** (`/agents`) — the agent test bench — **next after the security fixes** (not yet numbered); its result panel is the frontend's last `JsonBlock`
 - **Human Review** — the escalation approval/reject panel; critical for the demo's headline story. It lives on the claim page (there is no separate route) and was surveyed and reworked by Prompt 30 (14 November 2026).
 - Sixth route (need to confirm from Phase 6 report)
 
