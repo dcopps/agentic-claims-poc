@@ -142,6 +142,17 @@ Both seen by Dermot on the Azure frontend while verifying the cap on model calls
 - **Agents page: the previous result stays visible under the limit notice.** When a probe on the test bench is refused, the notice shows the sentence, but the result of the last probe that succeeded is still on the page beneath it, so it reads as the answer to the refused one. Clear the result panel when a probe is refused (or mark it as belonging to the earlier probe).
 - **Run page: a refused start still looks like a run.** When *Process* is refused by a limit, the run page shows the sentence and the link back, and also a run id, *View audit log* and four *Waiting* cards, for a run that never started and has no record. On a limit refusal show only the notice and the link back.
 
+### Findings from the 12 December 2026 walk-through (Dermot on the Azure frontend; not built)
+
+Seen while Dermot used the Agents page and a run's records to study how each agent's instructions are assembled; recorded at his request. The first three belong with the Agents page's next iteration.
+
+- **Agents page: a rejected input shows only "422".** Pasting a field the box does not accept (for example `claim_type` into the Doc-Parser's box) is refused by the server before any model is called, and the page shows the bare number. Say in words which field was not accepted and what the box takes.
+- **Agents page: a probe does not show the instructions it sent.** A run's records have the *Instructions sent* tab; a test-bench probe writes no audit record, so the assembled system and user messages cannot be seen. Return the assembled instructions with the probe's result and show them in the same viewer.
+- **Agents page: the Doc-Parser's box and the Validator's box take different inputs with nothing on the page saying so.** State each box's accepted fields beside it.
+- **Record viewer: the model's answer sits under a different heading in each agent's record** (`output` for the Doc-Parser, `verdict` for the Validator). The stored shape is locked; the viewer can label the answer the same way for every agent ("The agent's answer") without changing the record.
+- **Retrieval missed *Exclusions* for a river-flood narrative.** Run `123bafe9` (claim `CLM-2026-8ADD1481`): the three passages were Business Interruption, Named Perils Covered and Definitions, at similarities 0.69, 0.69 and 0.68; the passage that names flood was not among them. The verdict was right, reached from the peril's absence from the covered list. Same family as *Retrieval misses Named Perils Covered for a theft narrative* above; both are inputs to a retrieval-quality evaluation (a set of narratives with the passages each should retrieve, scored).
+- **The claim record served through the connector states no currency (13 December 2026).** Asked to summarise claim `CLM-2026-3E4C038E`, Claude Desktop reported the amount as £85,000, "assumed sterling from the jurisdiction"; the system's amounts are US dollars (the pages print `$`). State the currency in the record the MCP tools return (an additive field, so an interface-stability note in the plan), or in the tool's description.
+
 ### Routes still un-surveyed
 
 The Phase 6 SPA has six routes. *Claims* was swept by Prompt 28, *Run Detail* by Prompt 29, the claim page and *Human Review* by Prompt 30, *Audit* by Prompt 32; the *Agents* page (not yet numbered; it follows the security fixes) and the *Integrations* page remain. The list as it stood:
