@@ -45,6 +45,7 @@ from backend.app.agents.guardrail import (
 )
 from backend.app.agents.guardrail_llm_flags import LLMCheckOutcome, verify_llm_flags
 from backend.app.agents.guardrail_rules import GuardrailRuleEngine
+from backend.app.agents.outside_text import marker_for
 from backend.app.llm.provider import LLMProvider
 from backend.app.prompts import PromptLoader
 from backend.settings import Settings
@@ -137,7 +138,11 @@ def _replay_once(
     """One call, built as `Guardrail._invoke_llm` builds it, parsed and verified the same way."""
     response = provider.complete(
         system=loader.system("guardrail"),
-        user=loader.user("guardrail_template", **inputs.model_dump()),
+        user=loader.user(
+            "guardrail_template",
+            marker=marker_for([inputs.adjuster_reasoning]),
+            **inputs.model_dump(),
+        ),
         model=settings.llm.model_for("guardrail"),
         max_tokens=settings.llm.guardrail_max_tokens,
         temperature=settings.llm.guardrail_temperature,

@@ -58,6 +58,9 @@ _LABEL_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # Placeholder syntax of the user templates (`{name}`); the recovery regex is
 # derived from the template so it can never drift from what the agent renders.
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+# The template's boundary-marker placeholder (Prompt 36): present in every prompt
+# recorded from 0.10.5 on, and not one of the replay inputs.
+_MARKER_PLACEHOLDER = "marker"
 
 
 @dataclass(frozen=True)
@@ -87,8 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     url = _source_url()
     loader = PromptLoader()
     run = _read_run(url, request.correlation_id)
-    inputs = _recover_inputs(_recorded_user_prompt(run), loader)
-    _assert_round_trip(loader, inputs, _recorded_user_prompt(run))
+    inputs, marker = _recover_inputs(_recorded_user_prompt(run), loader)
+    _assert_round_trip(loader, inputs, marker, _recorded_user_prompt(run))
     _assert_matches_adjuster_row(inputs, run.settlement_estimate)
     fixture = _build_fixture(request, run, inputs)
     text = json.dumps(fixture.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
@@ -198,7 +201,7 @@ def _recorded_user_prompt(run: RecordedRun) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _recover_inputs(user_prompt: str, loader: PromptLoader) -> ReplayInputs:
+def _recover_inputs(user_prompt: str, loader: PromptLoader) -> tuple[ReplayInputs, str]:
     """
     Match the rendered prompt against the template, turning each `{name}` into a
     capture group. The literal text between placeholders is escaped verbatim, so
@@ -207,18 +210,32 @@ def _recover_inputs(user_prompt: str, loader: PromptLoader) -> ReplayInputs:
     """
     template = loader.raw("user", "guardrail_template")
     parts = _PLACEHOLDER_RE.split(template)
-    pattern = "".join(
-        re.escape(part) if index % 2 == 0 else f"(?P<{part}>.*?)"
-        for index, part in enumerate(parts)
-    )
-    match = re.compile(pattern, re.DOTALL).fullmatch(user_prompt)
+    seen: set[str] = set()
+    pieces: list[str] = []
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            pieces.append(re.escape(part))
+        elif part in seen:
+            # A placeholder used twice (the boundary marker, on its opening and
+            # closing lines) must hold the same value both times.
+            pieces.append(f"(?P={part})")
+        else:
+            seen.add(part)
+            pieces.append(f"(?P<{part}>.*?)")
+    match = re.compile("".join(pieces), re.DOTALL).fullmatch(user_prompt)
     if match is None:
         _fail("recorded user prompt does not match the current guardrail_template")
-    return ReplayInputs(**match.groupdict())
+    values = match.groupdict()
+    # The marker is made per call and is not an input to replay: a replay makes
+    # its own. It is returned apart so the round-trip check can still be exact.
+    marker = values.pop(_MARKER_PLACEHOLDER)
+    return ReplayInputs(**values), marker
 
 
-def _assert_round_trip(loader: PromptLoader, inputs: ReplayInputs, recorded: str) -> None:
-    rendered = loader.user("guardrail_template", **inputs.model_dump())
+def _assert_round_trip(
+    loader: PromptLoader, inputs: ReplayInputs, marker: str, recorded: str
+) -> None:
+    rendered = loader.user("guardrail_template", marker=marker, **inputs.model_dump())
     if rendered != recorded:
         _fail(
             "re-rendering the template from the recovered values does not reproduce the "
