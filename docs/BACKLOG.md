@@ -81,6 +81,20 @@ Same family as *Pipeline has no path for Validator `covered = false`* and *Retri
 
 ---
 
+## Recorded 17 December 2026 with Prompt 36 (not built)
+
+### Pin the embedding model's version
+
+The embedding model is loaded by name alone in the Validator (`_load_embedding_model`), the indexer (`backend/data/index_policy.py`) and the `Dockerfile`, so each local start-up and each backend image build takes whatever revision is latest on the model-hosting site. The policy's stored vectors and the vectors of new queries are only comparable when both came from the same revision. To do: name the exact revision in settings and in the `Dockerfile`, record it beside the stored policy vectors, and refuse to start when they differ. The revision in use on 13 December 2026 was `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`.
+
+### GitHub Pages deployment failed twice, on 13 and 16 December 2026
+
+For the push of 13 December the *pages build and deployment* run failed at its deploy step (the build step passed), and failed the same way when re-run once on 16 December. The published diagram is unchanged, because that push touched nothing the page serves. To do: check the run on Prompt 36's first push and, if it fails a third time, find the cause.
+
+### The Agents page's Adjuster form offers fields the Adjuster is no longer shown
+
+From Prompt 36 the Adjuster's instructions no longer carry the claimant's name, the jurisdiction, the date of loss, the Validator's reasoning or the sections it relied on. The test endpoint still accepts all of them, so the Agents page's Adjuster form still offers them and a value typed there has no effect. To do, when the Agents page is reworked: say on the page which fields the Adjuster is shown.
+
 ## Findings from the 26 October 2026 verification — closed by Phase 9.2.2 (30 October 2026)
 
 **Closed.** The Guardrail false positives on Harborline (26 October), the Adjuster temperature item and the Phase 9.2.2 specification itself are done: Phase 9.2.1 (`0.9.1.1`, 29 October) narrowed the question the LLM check is asked and set `LLM__ADJUSTER_TEMPERATURE=0` on both stacks; Phase 9.2.2 (`0.9.1.2`, 30 October, prompt 22) made the answer checkable — a `hallucinated_citation` flag from the LLM check counts only when code finds its `quote` in the Adjuster's reasoning with the shape of a named provision (the rule engine's own pattern as the oracle), and refused claims are recorded in the audit as `llm_flags_discarded` with the reason. The seven-run replay corpus is green under the new code and the Coral Bay invented endorsement still counts without the rule engine. The accepted trade-off: a citation phrased without a provision keyword no longer counts from the LLM path alone; the rule engine's regex is the place to widen if that ever matters. History and evidence: the *Phase 9.2.1* and *Phase 9.2.2* entries of [`build-log.md`](build-log.md); plans and reports under `prompts/21-…` and `prompts/22-…`. Deployed verification on the three surfaces (30 October 2026, all as designed; three further model claims refused in code on the Vercel path) is recorded in the 9.2.2 entry.
