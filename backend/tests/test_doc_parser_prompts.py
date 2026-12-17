@@ -23,14 +23,17 @@ def test_system_prompt_declares_summary_role_and_output_shape() -> None:
     assert "500" in text
 
 
-def test_user_template_has_single_narrative_placeholder() -> None:
-    """The user template renders only `{claim_narrative}` from the loader."""
+def test_user_template_marks_the_narrative() -> None:
+    """The user template renders the narrative between the two marker lines."""
     PromptLoader.clear_cache()
     loader = PromptLoader()
     formatted = loader.user(
         "doc_parser_template",
         claim_narrative="HELLO_NARRATIVE_TOKEN",
+        marker="MARKER_TOKEN",
     )
-    assert "HELLO_NARRATIVE_TOKEN" in formatted
+    opening = "===== CLAIMANT TEXT BEGINS MARKER_TOKEN =====\nHELLO_NARRATIVE_TOKEN\n"
+    assert opening + "===== CLAIMANT TEXT ENDS MARKER_TOKEN =====" in formatted
+    assert "{marker}" not in formatted
     # No leftover placeholder syntax.
     assert "{claim_narrative}" not in formatted

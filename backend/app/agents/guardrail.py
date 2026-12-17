@@ -78,6 +78,7 @@ from backend.app.agents.guardrail_models import (
     GuardrailResult,
 )
 from backend.app.agents.guardrail_rules import GuardrailRuleEngine
+from backend.app.agents.outside_text import log_removed, marker_for, new_marker, shown_copy
 from backend.app.agents.validator_models import RetrievedChunk
 from backend.app.audit import AuditEvent, AuditWriter
 from backend.app.llm.provider import (
@@ -133,10 +134,14 @@ class Guardrail:
         connection_factory: (
             Callable[[], AbstractContextManager[psycopg.Connection]] | None
         ) = None,
+        marker_maker: Callable[[], str] = new_marker,
     ) -> None:
         self._provider: LLMProvider = provider
         self._prompt_loader: PromptLoader = prompt_loader
         self._settings: Settings = settings
+        # Makes the boundary marker for each model call. Random in production;
+        # tests pass a fixed maker so the instructions sent can be asserted.
+        self._marker_maker: Callable[[], str] = marker_maker
         self._rule_engine: GuardrailRuleEngine = (
             rule_engine or GuardrailRuleEngine.with_defaults()
         )
@@ -170,9 +175,11 @@ class Guardrail:
         log entries are written on every exit path.
         """
         with self._connection_factory() as conn:
-            rule_flags = self._run_rule_checks(adjuster_result, retrieved_chunks)
+            reasoning = self._shown_reasoning(adjuster_result, run_id=correlation_id)
+            rule_flags = self._run_rule_checks(reasoning, retrieved_chunks)
             call = self._invoke_llm(
                 adjuster_result=adjuster_result,
+                reasoning=reasoning,
                 retrieved_chunks=retrieved_chunks,
                 rule_flags=rule_flags,
             )
@@ -231,9 +238,11 @@ class Guardrail:
             model="probe",
             latency_ms=0,
         )
-        rule_flags = self._run_rule_checks(synthetic, retrieved_chunks)
+        reasoning = self._shown_reasoning(synthetic, run_id=None)
+        rule_flags = self._run_rule_checks(reasoning, retrieved_chunks)
         call = self._invoke_llm(
             adjuster_result=synthetic,
+            reasoning=reasoning,
             retrieved_chunks=retrieved_chunks,
             rule_flags=rule_flags,
         )
@@ -248,13 +257,30 @@ class Guardrail:
     # Pipeline steps
     # ------------------------------------------------------------------ #
 
+    def _shown_reasoning(
+        self, adjuster_result: AdjusterResult, *, run_id: UUID | None
+    ) -> str:
+        """
+        The one copy of the Adjuster's reasoning that every check reads.
+
+        Invisible characters are removed once, here, and the rule engine, the
+        model and the quote check all read the result. If they read different
+        copies, a quote the model copied faithfully could fail to be found in
+        the original, and a character hidden inside a provision's title could
+        take it past the rule engine. The audit still stores the reasoning as
+        the Adjuster wrote it.
+        """
+        shown = shown_copy(adjuster_result.output.reasoning)
+        log_removed(shown, agent="guardrail", text_name="adjuster_reasoning", run_id=run_id)
+        return shown.text
+
     def _run_rule_checks(
         self,
-        adjuster_result: AdjusterResult,
+        reasoning: str,
         retrieved_chunks: list[RetrievedChunk],
     ) -> list[GuardrailFlag]:
         return self._rule_engine.scan(
-            reasoning=adjuster_result.output.reasoning,
+            reasoning=reasoning,
             retrieved_chunks=retrieved_chunks,
         )
 
@@ -262,6 +288,7 @@ class Guardrail:
         self,
         *,
         adjuster_result: AdjusterResult,
+        reasoning: str,
         retrieved_chunks: list[RetrievedChunk],
         rule_flags: list[GuardrailFlag],
     ) -> _LLMCall:
@@ -277,7 +304,8 @@ class Guardrail:
         user_prompt = self._prompt_loader.user(
             "guardrail_template",
             adjuster_settlement=str(adjuster_result.output.recommended_settlement),
-            adjuster_reasoning=adjuster_result.output.reasoning,
+            adjuster_reasoning=reasoning,
+            marker=marker_for([reasoning], self._marker_maker),
             retrieved_chunks=_format_chunks_for_prompt(retrieved_chunks),
             rule_flags_already_found=_format_rule_flags_for_prompt(rule_flags),
         )
@@ -311,7 +339,7 @@ class Guardrail:
             return _LLMCall(response, None, exc, latency_ms, request)
         outcome = verify_llm_flags(
             claims,
-            reasoning=adjuster_result.output.reasoning,
+            reasoning=reasoning,
             citation_pattern=self._rule_engine.citation_pattern,
         )
         return _LLMCall(response, outcome, None, latency_ms, request)

@@ -39,6 +39,7 @@ def test_loads_real_user_template(prompt_loader: PromptLoader) -> None:
     rendered = prompt_loader.user(
         "validator_template",
         claim_narrative="example narrative",
+        marker="0123456789abcdef",
         retrieved_chunks="[chunk_id=abc] example chunk",
     )
     assert "example narrative" in rendered

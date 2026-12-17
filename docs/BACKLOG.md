@@ -89,7 +89,7 @@ The embedding model is loaded by name alone in the Validator (`_load_embedding_m
 
 ### GitHub Pages deployment failed twice, on 13 and 16 December 2026
 
-For the push of 13 December the *pages build and deployment* run failed at its deploy step (the build step passed), and failed the same way when re-run once on 16 December. The published diagram is unchanged, because that push touched nothing the page serves. To do: check the run on Prompt 36's first push and, if it fails a third time, find the cause.
+For the push of 13 December the *pages build and deployment* run failed at its deploy step (the build step passed), and failed the same way when re-run once on 16 December. The published diagram is unchanged, because that push touched nothing the page serves. To do: check the run on Prompt 36's first push and, if it fails a third time, find the cause. **Checked 17 December 2026: the run for Prompt 36's first push (`e6291e9`) succeeded, build and deploy.** The two failures were not repeated and their cause was not looked for; nothing further is planned unless it fails again.
 
 ### The Agents page's Adjuster form offers fields the Adjuster is no longer shown
 

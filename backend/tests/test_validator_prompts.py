@@ -39,15 +39,18 @@ def test_system_prompt_repeats_anti_hallucination_rule(
     assert "hard error" in lowered
 
 
-def test_user_template_substitutes_both_placeholders(
+def test_user_template_substitutes_its_placeholders(
     prompt_loader: PromptLoader,
 ) -> None:
     rendered = prompt_loader.user(
         "validator_template",
         claim_narrative="<<NARRATIVE>>",
+        marker="MARKER_TOKEN",
         retrieved_chunks="<<CHUNKS>>",
     )
-    assert "<<NARRATIVE>>" in rendered
+    opening = "===== CLAIMANT TEXT BEGINS MARKER_TOKEN =====\n<<NARRATIVE>>\n"
+    assert opening + "===== CLAIMANT TEXT ENDS MARKER_TOKEN =====" in rendered
+    assert "{marker}" not in rendered
     assert "<<CHUNKS>>" in rendered
     assert "{claim_narrative}" not in rendered
     assert "{retrieved_chunks}" not in rendered

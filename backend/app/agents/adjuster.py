@@ -34,6 +34,7 @@ import json
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -63,6 +64,7 @@ from backend.app.agents.adjuster_models import (
     AdjusterResult,
 )
 from backend.app.agents.doc_parser_models import DocParserOutput
+from backend.app.agents.outside_text import log_removed, marker_for, new_marker, shown_copy
 from backend.app.agents.validator_models import ValidatorVerdict
 from backend.app.audit import AuditEvent, AuditWriter
 from backend.app.llm.provider import (
@@ -113,11 +115,15 @@ class Adjuster:
         connection_factory: (
             Callable[[], AbstractContextManager[psycopg.Connection]] | None
         ) = None,
+        marker_maker: Callable[[], str] = new_marker,
     ) -> None:
         self._provider: LLMProvider = provider
         self._prompt_loader: PromptLoader = prompt_loader
         self._market_data: MarketDataTable = market_data
         self._settings: Settings = settings
+        # Makes the boundary marker for each model call. Random in production;
+        # tests pass a fixed maker so the instructions sent can be asserted.
+        self._marker_maker: Callable[[], str] = marker_maker
         self._connection_factory: Callable[
             [], AbstractContextManager[psycopg.Connection]
         ] = connection_factory or self._default_connection_factory
@@ -167,9 +173,9 @@ class Adjuster:
                 response, output, error, latency_ms, request = None, fixture, None, 0, None
             else:
                 response, output, error, latency_ms, request = self._invoke_llm(
-                    parsed_claim=parsed_claim,
-                    validator_verdict=validator_verdict,
+                    brief=_brief_from(parsed_claim, validator_verdict),
                     market_range=market_range,
+                    run_id=correlation_id,
                 )
             self._write_audit(
                 conn=conn,
@@ -213,8 +219,7 @@ class Adjuster:
         """
         market_range = self._lookup_market_range(parsed_claim)
         response, output, error, latency_ms, _request = self._invoke_llm(
-            parsed_claim=parsed_claim,
-            validator_verdict=validator_verdict,
+            brief=_brief_from(parsed_claim, validator_verdict),
             market_range=market_range,
         )
         if error is not None:
@@ -275,9 +280,9 @@ class Adjuster:
     def _invoke_llm(
         self,
         *,
-        parsed_claim: DocParserOutput,
-        validator_verdict: ValidatorVerdict,
+        brief: AdjusterBrief,
         market_range: MarketRange,
+        run_id: UUID | None = None,
     ) -> tuple[
         ProviderResponse | None,
         AdjusterOutput | None,
@@ -290,12 +295,22 @@ class Adjuster:
         the output. Returns `(response, output, error, latency_ms, request)`.
         `request` is the literal prompt and model sent — built before the call, so
         returned on every path including the provider-exception path.
+
+        Takes an `AdjusterBrief`, never the parsed claim or the verdict: this
+        method cannot place in the instructions a value it was not handed.
         """
+        # The summary was written by a model from the claimant's words, so it is
+        # outside text at second hand: shown as a cleaned copy between marker lines.
+        shown = shown_copy(brief.summary)
+        log_removed(shown, agent="adjuster", text_name="summary", run_id=run_id)
         system_prompt = self._prompt_loader.system("adjuster")
         user_prompt = self._prompt_loader.user(
             "adjuster_template",
-            claim_summary=_format_claim_summary(parsed_claim),
-            validator_verdict=_format_validator_verdict(validator_verdict),
+            claimed_amount=str(brief.claimed_amount),
+            claim_summary=shown.text,
+            marker=marker_for([shown.text], self._marker_maker),
+            validator_covered=str(brief.covered),
+            validator_confidence=f"{brief.confidence:.2f}",
             claim_type=market_range.claim_type,
             severity=market_range.severity,
             range_floor=str(market_range.floor),
@@ -380,25 +395,32 @@ class Adjuster:
 # --------------------------------------------------------------------------- #
 
 
-def _format_claim_summary(parsed_claim: DocParserOutput) -> str:
-    """Render the parsed claim as a deterministic block for the prompt."""
-    return (
-        f"- Cause: {parsed_claim.claim_type}\n"
-        f"- Loss date: {parsed_claim.loss_date.isoformat()}\n"
-        f"- Jurisdiction: {parsed_claim.jurisdiction}\n"
-        f"- Claimant: {parsed_claim.claimant_identifier}\n"
-        f"- Claimed amount (USD): {parsed_claim.claimed_amount}\n"
-        f"- Summary: {parsed_claim.narrative_summary}"
-    )
+@dataclass(frozen=True)
+class AdjusterBrief:
+    """
+    Everything about the claim and the verdict that the Adjuster's model is shown.
+
+    Least data, made structural: the instructions are written from this value
+    alone, so a field that is not here has no path to the model. The claimant's
+    name, the jurisdiction, the date of loss, the Validator's reasoning and its
+    policy basis are deliberately absent — none bears on a settlement figure.
+    Adding a field here is a decision about what a model may be influenced
+    through; a test pins the field list so it cannot happen by accident.
+    """
+
+    claimed_amount: Decimal
+    summary: str
+    covered: bool
+    confidence: float
 
 
-def _format_validator_verdict(verdict: ValidatorVerdict) -> str:
-    """Render the validator's verdict as a deterministic block for the prompt."""
-    return (
-        f"- Covered: {verdict.covered}\n"
-        f"- Confidence: {verdict.confidence:.2f}\n"
-        f"- Policy basis: {verdict.policy_basis}\n"
-        f"- Reasoning: {verdict.reasoning}"
+def _brief_from(parsed_claim: DocParserOutput, verdict: ValidatorVerdict) -> AdjusterBrief:
+    """Select, from the full parsed claim and verdict, what the Adjuster's task needs."""
+    return AdjusterBrief(
+        claimed_amount=parsed_claim.claimed_amount,
+        summary=parsed_claim.narrative_summary,
+        covered=verdict.covered,
+        confidence=verdict.confidence,
     )
 
 

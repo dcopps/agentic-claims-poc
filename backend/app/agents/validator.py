@@ -59,6 +59,7 @@ from backend.app.agents._shared import (
 from backend.app.agents._shared import (
     new_correlation_id as _new_correlation_id,
 )
+from backend.app.agents.outside_text import log_removed, marker_for, new_marker, shown_copy
 from backend.app.agents.validator_models import (
     CitedChunk,
     RetrievedChunk,
@@ -102,6 +103,7 @@ class Validator:
             Callable[[], AbstractContextManager[psycopg.Connection]] | None
         ) = None,
         user_template_name: str = "validator_template",
+        marker_maker: Callable[[], str] = new_marker,
     ) -> None:
         self._provider: LLMProvider = provider
         self._prompt_loader: PromptLoader = prompt_loader
@@ -111,6 +113,9 @@ class Validator:
         # template; a replay variant (e.g. `v2_strict_validator`) overrides it to
         # exercise a different instruction without touching the system prompt.
         self._user_template_name: str = user_template_name
+        # Makes the boundary marker for each model call. Random in production;
+        # tests pass a fixed maker so the instructions sent can be asserted.
+        self._marker_maker: Callable[[], str] = marker_maker
         self._connection_factory: Callable[
             [], AbstractContextManager[psycopg.Connection]
         ] = connection_factory or self._default_connection_factory
@@ -147,6 +152,7 @@ class Validator:
             response, verdict, error, latency_ms, request = self._invoke_llm(
                 narrative=narrative,
                 retrieved=retrieved,
+                run_id=correlation_id,
             )
             self._write_audit(
                 conn=conn,
@@ -284,6 +290,7 @@ class Validator:
         *,
         narrative: str,
         retrieved: list[RetrievedChunk],
+        run_id: UUID | None = None,
     ) -> tuple[
         ProviderResponse | None,
         ValidatorVerdict | None,
@@ -302,10 +309,24 @@ class Validator:
         model sent — built before the call, so returned on every path
         including the provider-exception path.
         """
+        # The model is shown a copy with invisible characters removed, between
+        # marker lines made for this call. The search above embedded `narrative`
+        # exactly as stored; only the copy placed in the instructions differs.
+        shown = shown_copy(narrative)
+        log_removed(shown, agent="validator", text_name="narrative", run_id=run_id)
+        # Nothing a person could read is left: the narrative was made only of
+        # characters that display as nothing. There is no account to assess, and
+        # sending an empty block would ask the model to invent one.
+        if not shown.text.strip():
+            raise ValueError(
+                "Validator: expected a narrative with readable text; after removing "
+                f"characters that display as nothing none is left; removed={shown.removed}"
+            )
         system_prompt = self._prompt_loader.system("validator")
         user_prompt = self._prompt_loader.user(
             self._user_template_name,
-            claim_narrative=narrative,
+            claim_narrative=shown.text,
+            marker=marker_for([shown.text], self._marker_maker),
             retrieved_chunks=_format_chunks_for_prompt(retrieved),
         )
         request = CapturedRequest(

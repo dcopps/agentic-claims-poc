@@ -56,6 +56,7 @@ from backend.app.agents.doc_parser_models import (
     DocParserOutput,
     DocParserResult,
 )
+from backend.app.agents.outside_text import log_removed, marker_for, new_marker, shown_copy
 from backend.app.audit import AuditEvent, AuditWriter
 from backend.app.claims.models import ClaimRecord
 from backend.app.claims.repository import ClaimsRepository
@@ -110,10 +111,14 @@ class DocParser:
         connection_factory: (
             Callable[[], AbstractContextManager[psycopg.Connection]] | None
         ) = None,
+        marker_maker: Callable[[], str] = new_marker,
     ) -> None:
         self._provider: LLMProvider = provider
         self._prompt_loader: PromptLoader = prompt_loader
         self._settings: Settings = settings
+        # Makes the boundary marker for each model call. Random in production;
+        # tests pass a fixed maker so the instructions sent can be asserted.
+        self._marker_maker: Callable[[], str] = marker_maker
         self._claims_repository: ClaimsRepository = (
             claims_repository or ClaimsRepository()
         )
@@ -147,7 +152,7 @@ class DocParser:
         with self._connection_factory() as conn:
             record = self._load_claim_record(conn, claim_id)
             response, summary, error, latency_ms, request = self._invoke_llm(
-                record.narrative
+                record.narrative, run_id=correlation_id
             )
             # The structured fields always come from the record; only the
             # summary is model-derived, so the output exists iff the summary did.
@@ -221,7 +226,7 @@ class DocParser:
         return record
 
     def _invoke_llm(
-        self, narrative: str
+        self, narrative: str, *, run_id: UUID | None = None
     ) -> tuple[
         ProviderResponse | None, str | None, BaseException | None, int, CapturedRequest
     ]:
@@ -236,10 +241,23 @@ class DocParser:
         returned on every path — including the provider-exception path — letting the
         audit capture what was sent even when no response came back.
         """
+        # The model is shown a copy with invisible characters removed, between
+        # marker lines made for this call. `narrative` itself is never altered.
+        shown = shown_copy(narrative)
+        log_removed(shown, agent="doc_parser", text_name="narrative", run_id=run_id)
+        # Nothing a person could read is left: the narrative was made only of
+        # characters that display as nothing. There is no account to assess, and
+        # sending an empty block would ask the model to invent one.
+        if not shown.text.strip():
+            raise ValueError(
+                "DocParser: expected a narrative with readable text; after removing "
+                f"characters that display as nothing none is left; removed={shown.removed}"
+            )
         system_prompt = self._prompt_loader.system("doc_parser")
         user_prompt = self._prompt_loader.user(
             "doc_parser_template",
-            claim_narrative=narrative,
+            claim_narrative=shown.text,
+            marker=marker_for([shown.text], self._marker_maker),
         )
         request = CapturedRequest(
             system=system_prompt,

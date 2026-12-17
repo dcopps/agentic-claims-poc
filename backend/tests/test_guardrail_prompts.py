@@ -20,17 +20,20 @@ def test_system_prompt_declares_role_and_three_check_kinds() -> None:
 
 
 def test_user_template_has_required_placeholders() -> None:
-    """User template renders the four expected placeholders."""
+    """User template renders its five placeholders, the reasoning between marker lines."""
     PromptLoader.clear_cache()
     loader = PromptLoader()
     formatted = loader.user(
         "guardrail_template",
         adjuster_settlement="85000.00",
         adjuster_reasoning="REASONING_TOKEN",
+        marker="MARKER_TOKEN",
         retrieved_chunks="CHUNKS_TOKEN",
         rule_flags_already_found="FLAGS_TOKEN",
     )
-    assert "REASONING_TOKEN" in formatted
+    opening = "===== ADJUSTER REASONING BEGINS MARKER_TOKEN =====\nREASONING_TOKEN\n"
+    assert opening + "===== ADJUSTER REASONING ENDS MARKER_TOKEN =====" in formatted
+    assert "{marker}" not in formatted
     assert "CHUNKS_TOKEN" in formatted
     assert "FLAGS_TOKEN" in formatted
     assert "85000.00" in formatted

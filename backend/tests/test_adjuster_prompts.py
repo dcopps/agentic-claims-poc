@@ -21,20 +21,28 @@ def test_system_prompt_declares_role_and_within_range_constraint() -> None:
 
 
 def test_user_template_has_all_required_placeholders() -> None:
-    """User template renders the five expected placeholders."""
+    """User template renders its nine placeholders, the marker on both boundary lines."""
     PromptLoader.clear_cache()
     loader = PromptLoader()
     formatted = loader.user(
         "adjuster_template",
+        claimed_amount="85000.00",
         claim_summary="SUMMARY_TOKEN",
-        validator_verdict="VERDICT_TOKEN",
+        marker="MARKER_TOKEN",
+        validator_covered="True",
+        validator_confidence="0.91",
         claim_type="water_damage",
         severity="moderate",
         range_floor="50000",
         range_ceiling="200000",
     )
     assert "SUMMARY_TOKEN" in formatted
-    assert "VERDICT_TOKEN" in formatted
+    assert "- Covered: True" in formatted
+    assert "- Confidence: 0.91" in formatted
+    assert "- Claimed amount (USD): 85000.00" in formatted
+    # The summary sits between the two lines that carry the marker.
+    opening = "===== SUMMARY BEGINS MARKER_TOKEN =====\nSUMMARY_TOKEN\n"
+    assert opening + "===== SUMMARY ENDS MARKER_TOKEN =====" in formatted
     assert "water_damage" in formatted
     assert "moderate" in formatted
     assert "50000" in formatted
@@ -42,7 +50,10 @@ def test_user_template_has_all_required_placeholders() -> None:
     # No leftover placeholder syntax.
     for placeholder in (
         "{claim_summary}",
-        "{validator_verdict}",
+        "{claimed_amount}",
+        "{marker}",
+        "{validator_covered}",
+        "{validator_confidence}",
         "{claim_type}",
         "{severity}",
         "{range_floor}",
