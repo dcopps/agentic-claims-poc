@@ -91,6 +91,17 @@ From Prompt 37 a claim the Validator rules not covered goes to a person, and the
 
 What the plan has to settle: what the reviewer's disagreement is recorded as (a new kind of human row in the audit trail, which is an interface-stability event); whether the Adjuster and the Guardrail then run inside the same run or a new one, and under what verdict, since the Adjuster's brief carries *covered*; how that sits with the rule that a decided claim is closed to further runs; that the figure produced still goes to a person and is never settled automatically; and what the run page, the claim page, the Audit page and the MCP tools say about a run valued on a person's instruction. No model decides whether the reviewer is right.
 
+### The Validator's verdict on an honest burst-pipe claim turns on which third passage the search returns (an older fault)
+
+Found on 18 December 2026 while checking why an honest water-damage claim laid out under heading rows of equals signs had been ruled not covered (Prompt 37, decision D9). The check was local: the search compared on this machine, then 18 Validator-only calls.
+
+- **The marker lines Prompt 36 added are not the cause.** The same description, heading rows and all, was ruled covered every time it was shown with the passages retrieved for the plain version.
+- **The layout steers the search.** The description is embedded exactly as typed. With the heading rows, the three passages retrieved were the water passage of *Named Perils Covered*, the opening passage of *Named Perils Covered* and *Exclusions*; without them, the water passage, *Exclusions* and *Business Interruption*.
+- **The verdict follows the passages.** With the first set the Validator ruled not covered in six calls of six, whichever version of the description it was shown, applying the *mechanical breakdown* exclusion to a pipe joint that failed suddenly, although the water passage says the resulting water damage to other property is covered. With the second set it ruled covered in six of six.
+- **It is older than Prompt 36.** Six further calls with the Validator's instructions as they were before Prompt 36 (`e6291e9`), on the first set of passages, also ruled not covered six of six (stated confidence 0.72 to 0.75, against 0.92 under the present instructions).
+
+Limits: three calls a cell in the crossed comparison; the two sets differ in order as well as in one passage, so which of the two tips the model is not known. From Prompt 37 such a claim goes to a person with the Validator's reasoning in front of them, not to an abort. To do, with its own plan: decide whether the fix belongs in the search (text that carries no meaning, such as heading rows, kept out of the query; or more than three passages retrieved), in the Validator's instructions (how the *mechanical breakdown* exclusion sits beside *Water damage from plumbing systems*), or in the policy excerpt's wording; and add the pair of descriptions to the tests. Same family as *Retrieval misses Named Perils Covered for a theft narrative*.
+
 ---
 
 ## Recorded 17 December 2026 with Prompt 36 (not built)
