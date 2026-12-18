@@ -71,6 +71,8 @@ The Validator's response must name at least one retrieved passage (`cited_chunks
 
 Same family as *Pipeline has no path for Validator `covered = false`* and *Retrieval misses Named Perils Covered for a theft narrative* above, and best settled with them: a claim the policy does not address is a decision a person must see (`awaiting_human` with a fired rule), not an error. Allowing an empty citation list changes the `coverage_check` audit payload and is an interface-stability event to acknowledge in its plan.
 
+**Note, 18 December 2026 (Prompt 37, decision D6).** Prompt 37 sends a claim the Validator *rules* not covered to a person. It does not change this entry: a verdict the Validator could not reach (its model call failed, or it could name no passage) still ends in an abort, so **such a claim still reaches nobody**. Left open deliberately, because settling it changes what the Validator may return and so needs its own plan.
+
 ### The agent test endpoints answer 500 where the pipeline records a clean abort
 
 `backend/app/api/agents_test.py` turns only an unknown agent or an unknown variant into an HTTP error. When an agent's own check fails (a summary over the cap; a response that fails its schema or its citation check) the agent raises `ValueError`, nothing catches it, and the request is answered **500 Internal Server Error** with no reason. The pipeline, given the same failure, records an abort naming the agent and the reason. Catch the agents' failures in the test endpoints and answer in the pipeline's words (the agent, the reason, no stack trace), with a status that says the model's answer was rejected and not that the server broke. Rides with the Agents page's next iteration, beside *a rejected input shows only "422"* below.
@@ -78,6 +80,16 @@ Same family as *Pipeline has no path for Validator `covered = false`* and *Retri
 ### The form offers Theft and Flood, and the policy covers neither
 
 `ClaimForm` offers six claim types, and `market_data.yaml` has a range for each. The policy excerpt (`backend/data/sample_policy.txt`) excludes flood by name and does not mention theft at all. A visitor who picks either type is submitting a claim the policy cannot cover; the theft claim then meets the fault above. Decide which is intended: add theft wording to the excerpt (a change to the indexed policy on both deployed databases, so its own plan), take the two types off the form, or keep them as the demonstration's *not covered* examples once a claim ruled not covered has a proper path. Add a test that ties the form's types to the policy's perils, so the two cannot drift.
+
+---
+
+## Recorded 18 December 2026 with Prompt 37 (not built)
+
+### A reviewer who disagrees with a not-covered verdict cannot have the claim valued — the next item after the Prompt 36 and 37 release
+
+From Prompt 37 a claim the Validator rules not covered goes to a person, and the Adjuster and the Guardrail do not run. The review panel then offers one button, *Confirm: not covered*, stored as a rejection. A reviewer who thinks the Validator is wrong has no way, from the page, to have the claim valued: the panel says so, and the claim is closed once decided (Prompt 31). Decided by Dermot at the Prompt 37 gate, 18 December 2026 (D3): not in that release; **scheduled as the next item after it, with its own plan.**
+
+What the plan has to settle: what the reviewer's disagreement is recorded as (a new kind of human row in the audit trail, which is an interface-stability event); whether the Adjuster and the Guardrail then run inside the same run or a new one, and under what verdict, since the Adjuster's brief carries *covered*; how that sits with the rule that a decided claim is closed to further runs; that the figure produced still goes to a person and is never settled automatically; and what the run page, the claim page, the Audit page and the MCP tools say about a run valued on a person's instruction. No model decides whether the reviewer is right.
 
 ---
 
