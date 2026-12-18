@@ -183,19 +183,12 @@ adjuster:
 
 # --- escalation ------------------------------------------------------------
 
-# Escalation rule parameters. `policy_path` locates policy.yaml, which is the
-# single authoritative source the EscalationPolicy engine evaluates (Phase 4).
-# The numeric fields below are superseded by policy.yaml for rule evaluation and
-# kept only for interface stability; they mirror the policy.yaml values exactly.
+# `policy_path` locates policy.yaml, the only copy of the escalation rules and
+# thresholds. Change a rule or a threshold there, not here. The keys
+# auto_approve_ceiling, validator_confidence_floor, adjuster_confidence_floor
+# and hard_rules were removed in 0.11.0 (nothing read them); a settings.yaml
+# that still sets one is refused at start-up with a message naming the key.
 escalation:
-  auto_approve_ceiling: "250000"
-  validator_confidence_floor: 0.65
-  adjuster_confidence_floor: 0.75
-  hard_rules:
-    - guardrail_failed
-    - claim_type_watchlist
-    - claimant_watchlist
-    - cross_jurisdictional
   policy_path: backend/app/escalation/policy.yaml
 
 # --- pipeline --------------------------------------------------------------

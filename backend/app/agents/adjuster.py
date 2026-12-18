@@ -3,24 +3,33 @@ Adjuster agent — structured settlement estimator.
 
 Step-for-step:
 
+  0. Refuse a verdict of *not covered*. No settlement is due on a loss
+     the policy does not cover, so there is nothing to estimate. The
+     orchestrator never sends one; the refusal is for every other caller.
   1. Look up the `(claim_type, severity)` cell in the market-data
      table. Severity is derived deterministically inside the table
      from the parsed claim's `claimed_amount` — never an
-     LLM-supplied input.
+     LLM-supplied input. Lower its ceiling to the amount claimed: that
+     is the *offered range*, the only range the model is shown.
   2. Build the user prompt via `PromptLoader`, threading the
-     parsed claim, the validator's verdict, and the looked-up
+     parsed claim, the validator's verdict, and the offered
      range as explicit placeholders. No inline f-strings.
   3. Call the model its settings select (Claude Haiku by default; Mistral
      Large under the `v1_mistral` variant) through the LLM Gateway with
      `response_format="json"`. The system prompt locks the schema.
   4. Parse the response into `AdjusterOutput`. **Re-validate** the
-     value is in `[floor, ceiling]` — out-of-bounds is a hard
-     `ValueError`, never a silent clamp. The contract Phase 4
-     depends on is that any `AdjusterResult` the agent emits has a
-     settlement value strictly inside the looked-up range.
+     value: below the offered floor or above the market table's own
+     ceiling is a hard `ValueError`, never a silent clamp. A value
+     above the amount claimed and inside the market range is **held**
+     at the amount claimed: the insurer does not pay more than was
+     asked. The model's own figure is kept beside the held one in the
+     audit row, so the hold is on the record and never silent. Any
+     `AdjusterResult` the agent emits has a settlement inside the
+     offered range and never above the amount claimed.
   5. Write a complete audit-log entry under the supplied
-     correlation id, including the market range used so the
-     decision is reconstructable from the log alone.
+     correlation id, including the market range, the offered range and
+     the model's own figure, so the decision is reconstructable from
+     the log alone.
 
 The agent does not read the database directly: its `evaluate(...)`
 input already carries the parsed claim and the validator's verdict
@@ -34,7 +43,7 @@ import json
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -101,6 +110,51 @@ _SCENARIO_FIXTURES: dict[str, str] = {
 _DEMO_FIXTURE_PROVIDER = "demo_fixture"
 _DEMO_FIXTURE_MODEL = "demo_fixture"
 
+# The one sentence every refusal of a not-covered verdict carries. The test
+# endpoint returns it as its 409 detail, so it is written for a reader.
+NOT_COVERED_REFUSAL = "The Validator's verdict is not covered, so the Adjuster is not run."
+
+
+class VerdictNotCovered(ValueError):
+    """
+    The Adjuster was asked to value a loss the Validator ruled not covered.
+
+    A `ValueError` so that callers treating agent errors as one family still
+    catch it, and its own class so the test endpoint can answer it as a refused
+    request (409) and not as a broken one.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(NOT_COVERED_REFUSAL)
+
+
+@dataclass(frozen=True)
+class ClaimedCap:
+    """
+    How the amount claimed bounded one settlement estimate.
+
+    `offered` is the range the model was shown: the market range with its
+    ceiling lowered to the amount claimed. `model_figure` is the figure the
+    model (or the demonstration fixture) gave, or None when it gave none.
+    `held` is True when that figure was above the amount claimed and the
+    settlement on record is the amount claimed instead.
+    """
+
+    amount_claimed: Decimal
+    offered: MarketRange
+    model_figure: Decimal | None = None
+    held: bool = False
+
+    def audit_block(self) -> dict[str, Any]:
+        """The `claimed_cap` block of the audit payload (decimals as strings)."""
+        return {
+            "amount_claimed": str(self.amount_claimed),
+            "offered_floor": str(self.offered.floor),
+            "offered_ceiling": str(self.offered.ceiling),
+            "model_figure": str(self.model_figure) if self.model_figure is not None else None,
+            "held": self.held,
+        }
+
 
 class Adjuster:
     """Settlement-estimation agent with within-range LLM selection."""
@@ -150,17 +204,27 @@ class Adjuster:
     ) -> AdjusterResult:
         """
         Run the settlement-estimate flow. Returns a typed
-        `AdjusterResult` whose embedded value is guaranteed in-range;
-        raises `ValueError` on any precondition failure, parse
-        failure, or out-of-bounds value; raises `LLMProviderError`
-        on Gateway failure. Audit log entries are written on every
-        exit path.
+        `AdjusterResult` whose embedded value is inside the offered
+        range and never above the amount claimed; raises
+        `VerdictNotCovered` for a verdict of not covered; raises
+        `ValueError` on any other precondition failure, parse failure,
+        or out-of-bounds value; raises `LLMProviderError` on Gateway
+        failure. An audit log entry is written on every exit path
+        except the not-covered refusal: there the Adjuster did not run,
+        and a row would say it had.
         """
+        # Before the market lookup, the demonstration fixture and any model
+        # call: nothing about a not-covered loss is to be valued by any path.
+        _refuse_not_covered(validator_verdict)
         with self._connection_factory() as conn:
             market_range = self._lookup_market_range(parsed_claim)
+            cap = ClaimedCap(
+                amount_claimed=parsed_claim.claimed_amount,
+                offered=offered_range(market_range, parsed_claim.claimed_amount),
+            )
             # Deterministic demo path: a seeded scenario claim returns a fixture
             # instead of calling the model. Otherwise the live LLM path runs.
-            fixture = self._load_demo_fixture(conn, claim_id, market_range)
+            fixture = self._load_demo_fixture(conn, claim_id, market_range, cap)
             response: ProviderResponse | None
             output: AdjusterOutput | None
             error: BaseException | None
@@ -170,11 +234,13 @@ class Adjuster:
             # path captures the literal prompt and requested model.
             request: CapturedRequest | None
             if fixture is not None:
-                response, output, error, latency_ms, request = None, fixture, None, 0, None
+                output, cap = fixture
+                response, error, latency_ms, request = None, None, 0, None
             else:
-                response, output, error, latency_ms, request = self._invoke_llm(
+                response, output, cap, error, latency_ms, request = self._invoke_llm(
                     brief=_brief_from(parsed_claim, validator_verdict),
                     market_range=market_range,
+                    cap=cap,
                     run_id=correlation_id,
                 )
             self._write_audit(
@@ -184,6 +250,7 @@ class Adjuster:
                 parsed_claim=parsed_claim,
                 validator_verdict=validator_verdict,
                 market_range=market_range,
+                cap=cap,
                 response=response,
                 output=output,
                 latency_ms=latency_ms,
@@ -200,7 +267,10 @@ class Adjuster:
                 claim_id=claim_id,
                 correlation_id=correlation_id,
                 output=output,
-                market_range=market_range,
+                # The range the result is held to is the offered one: the
+                # settlement on record is always inside it, which is not true of
+                # the market range when the amount claimed is below its floor.
+                market_range=cap.offered,
                 model=model,
                 latency_ms=latency_ms,
             )
@@ -213,14 +283,22 @@ class Adjuster:
         """
         Run the settlement-estimate LLM step — no audit, no claim (test bench).
 
-        Looks up the market range for the parsed claim, calls the model, parses
-        and range-checks the output, and returns it with the LLM-call metadata.
-        Reuses `evaluate`'s steps; the only side effect is the APILogger record.
+        Looks up the market range for the parsed claim, calls the model, parses,
+        range-checks and caps the output, and returns it with the LLM-call
+        metadata. Reuses `evaluate`'s steps, the not-covered refusal and the cap
+        at the amount claimed included; the only side effect is the APILogger
+        record.
         """
+        _refuse_not_covered(validator_verdict)
         market_range = self._lookup_market_range(parsed_claim)
-        response, output, error, latency_ms, _request = self._invoke_llm(
+        cap = ClaimedCap(
+            amount_claimed=parsed_claim.claimed_amount,
+            offered=offered_range(market_range, parsed_claim.claimed_amount),
+        )
+        response, output, _cap, error, latency_ms, _request = self._invoke_llm(
             brief=_brief_from(parsed_claim, validator_verdict),
             market_range=market_range,
+            cap=cap,
         )
         if error is not None:
             raise error
@@ -243,15 +321,18 @@ class Adjuster:
         conn: psycopg.Connection,
         claim_id: UUID,
         market_range: MarketRange,
-    ) -> AdjusterOutput | None:
+        cap: ClaimedCap,
+    ) -> tuple[AdjusterOutput, ClaimedCap] | None:
         """
-        Return the demo-fixture Adjuster output for a seeded scenario claim, or
-        None for a normal claim.
+        Return the demo-fixture Adjuster output for a seeded scenario claim, with
+        the cap applied, or None for a normal claim.
 
         Keyed on the claim's `scenario_tag` (already a demo marker). Fail-closed:
-        a tagged claim whose fixture is missing, malformed, or out of the
-        looked-up market range raises — it never silently falls through to a live
-        call, which would defeat the determinism the fixture exists to provide.
+        a tagged claim whose fixture is missing, malformed, or out of range
+        raises — it never silently falls through to a live call, which would
+        defeat the determinism the fixture exists to provide. The fixture's
+        figure goes through the same range check and the same hold as a model's,
+        so the fixture is not a path to a settlement above the amount claimed.
         """
         scenario_tag = self._read_scenario_tag(conn, claim_id)
         fixture_name = (
@@ -260,9 +341,7 @@ class Adjuster:
         if fixture_name is None:
             return None
         output = _load_fixture_output(_DEMO_FIXTURES_DIR / fixture_name)
-        # The fixture must satisfy the same within-range invariant as a live value.
-        _assert_within_range(output.recommended_settlement, market_range)
-        return output
+        return _apply_claimed_cap(output, market_range, cap)
 
     def _read_scenario_tag(
         self, conn: psycopg.Connection, claim_id: UUID
@@ -282,19 +361,26 @@ class Adjuster:
         *,
         brief: AdjusterBrief,
         market_range: MarketRange,
+        cap: ClaimedCap,
         run_id: UUID | None = None,
     ) -> tuple[
         ProviderResponse | None,
         AdjusterOutput | None,
+        ClaimedCap,
         BaseException | None,
         int,
         CapturedRequest,
     ]:
         """
-        Build the prompt, call the provider, parse and range-check
-        the output. Returns `(response, output, error, latency_ms, request)`.
+        Build the prompt, call the provider, parse, range-check and cap the
+        output. Returns `(response, output, cap, error, latency_ms, request)`.
         `request` is the literal prompt and model sent — built before the call, so
-        returned on every path including the provider-exception path.
+        returned on every path including the provider-exception path. `cap` comes
+        back carrying the model's figure once there is one; on a failed call it
+        is the cap as given, so the audit still records what range was offered.
+
+        The model is shown the offered range, never the market range's own
+        ceiling: it is not invited to recommend more than was claimed.
 
         Takes an `AdjusterBrief`, never the parsed claim or the verdict: this
         method cannot place in the instructions a value it was not handed.
@@ -313,8 +399,8 @@ class Adjuster:
             validator_confidence=f"{brief.confidence:.2f}",
             claim_type=market_range.claim_type,
             severity=market_range.severity,
-            range_floor=str(market_range.floor),
-            range_ceiling=str(market_range.ceiling),
+            range_floor=str(cap.offered.floor),
+            range_ceiling=str(cap.offered.ceiling),
         )
         request = CapturedRequest(
             system=system_prompt,
@@ -337,13 +423,13 @@ class Adjuster:
                 timeout_s=self._settings.llm.request_timeout_s,
             )
         except LLMProviderError as exc:
-            return None, None, exc, int((time.perf_counter() - t0) * 1000), request
+            return None, None, cap, exc, int((time.perf_counter() - t0) * 1000), request
 
         try:
-            output = _parse_output(response.text, market_range)
+            output, settled = _parse_output(response.text, market_range, cap)
         except ValueError as exc:
-            return response, None, exc, int((time.perf_counter() - t0) * 1000), request
-        return response, output, None, int((time.perf_counter() - t0) * 1000), request
+            return response, None, cap, exc, int((time.perf_counter() - t0) * 1000), request
+        return response, output, settled, None, int((time.perf_counter() - t0) * 1000), request
 
     def _write_audit(
         self,
@@ -354,6 +440,7 @@ class Adjuster:
         parsed_claim: DocParserOutput,
         validator_verdict: ValidatorVerdict,
         market_range: MarketRange,
+        cap: ClaimedCap,
         response: ProviderResponse | None,
         output: AdjusterOutput | None,
         latency_ms: int,
@@ -366,6 +453,7 @@ class Adjuster:
             parsed_claim=parsed_claim,
             validator_verdict=validator_verdict,
             market_range=market_range,
+            cap=cap,
             response=response,
             output=output,
             latency_ms=latency_ms,
@@ -424,10 +512,66 @@ def _brief_from(parsed_claim: DocParserOutput, verdict: ValidatorVerdict) -> Adj
     )
 
 
-def _parse_output(response_text: str, market_range: MarketRange) -> AdjusterOutput:
+def _refuse_not_covered(verdict: ValidatorVerdict) -> None:
+    """Raise `VerdictNotCovered` unless the Validator ruled the loss covered."""
+    if not verdict.covered:
+        raise VerdictNotCovered()
+
+
+def offered_range(market_range: MarketRange, amount_claimed: Decimal) -> MarketRange:
     """
-    Pull an `AdjusterOutput` out of the model's text response and
-    enforce the within-range invariant.
+    The range the model is shown: the market range, never above the amount claimed.
+
+    The ceiling is lowered to the amount claimed. When the amount claimed is
+    below the market floor (an ordinary small claim that happens to sit under
+    its band's floor), floor and ceiling both become the amount claimed: the
+    range is that single figure, and the model is still asked for its reasoning
+    and confidence. An amount above the market ceiling leaves the range as it is.
+    """
+    ceiling = min(market_range.ceiling, amount_claimed)
+    return market_range.model_copy(
+        update={"floor": min(market_range.floor, ceiling), "ceiling": ceiling}
+    )
+
+
+def _apply_claimed_cap(
+    output: AdjusterOutput, market_range: MarketRange, cap: ClaimedCap
+) -> tuple[AdjusterOutput, ClaimedCap]:
+    """
+    Range-check a figure, then hold it at the amount claimed if it is above it.
+
+    The one place a figure becomes a settlement, used for a model's answer and
+    for the demonstration fixture alike, so no path can produce a settlement
+    above the amount claimed.
+
+    Order matters. First the check that was always here: a figure below the
+    offered floor or above the market table's own ceiling is rejected outright —
+    the model ignored its instructions, and no figure of its is used. Only a
+    figure that passes — above the amount claimed yet still a plausible market
+    value — is held. The hold replaces the settlement on record and nothing
+    else: the model's figure travels back in the returned cap for the audit row,
+    and its reasoning is left exactly as written.
+    """
+    figure = output.recommended_settlement
+    if figure < cap.offered.floor or figure > market_range.ceiling:
+        raise ValueError(
+            "Adjuster: model recommended_settlement falls outside the "
+            f"market range [{cap.offered.floor}, {market_range.ceiling}] "
+            f"for ({market_range.claim_type}, {market_range.severity}); "
+            f"got {figure} — refusing to silently clamp"
+        )
+    if figure <= cap.amount_claimed:
+        return output, replace(cap, model_figure=figure)
+    held = output.model_copy(update={"recommended_settlement": cap.amount_claimed})
+    return held, replace(cap, model_figure=figure, held=True)
+
+
+def _parse_output(
+    response_text: str, market_range: MarketRange, cap: ClaimedCap
+) -> tuple[AdjusterOutput, ClaimedCap]:
+    """
+    Pull an `AdjusterOutput` out of the model's text response, enforce the
+    range and apply the cap at the amount claimed.
 
     Failure modes, surfaced as `ValueError` with diagnostic context:
       - No `{...}` block.
@@ -435,10 +579,12 @@ def _parse_output(response_text: str, market_range: MarketRange) -> AdjusterOutp
       - Non-object JSON.
       - Pydantic validation failure (negative amount, bad
         confidence, oversized reasoning).
-      - Settlement value outside `[floor, ceiling]`.
+      - Settlement value below the offered floor or above the market ceiling.
 
     No silent clamping. A model that returns out-of-bounds is a hard
-    failure the audit log records.
+    failure the audit log records; a figure above the amount claimed is held
+    and returned with the model's own figure in the cap (see
+    `_apply_claimed_cap`).
     """
     raw = _extract_json_block(response_text, agent_name="Adjuster")
     try:
@@ -464,19 +610,7 @@ def _parse_output(response_text: str, market_range: MarketRange) -> AdjusterOutp
             f"errors={exc.errors()} parsed={parsed!r}"
         ) from exc
 
-    _assert_within_range(output.recommended_settlement, market_range)
-    return output
-
-
-def _assert_within_range(value: Decimal, market_range: MarketRange) -> None:
-    """Raise if the model's settlement value falls outside the looked-up range."""
-    if not market_range.contains(value):
-        raise ValueError(
-            "Adjuster: model recommended_settlement falls outside the "
-            f"market range [{market_range.floor}, {market_range.ceiling}] "
-            f"for ({market_range.claim_type}, {market_range.severity}); "
-            f"got {value} — refusing to silently clamp"
-        )
+    return _apply_claimed_cap(output, market_range, cap)
 
 
 def _llm_call_block(
@@ -551,6 +685,7 @@ def _build_audit_payload(
     parsed_claim: DocParserOutput,
     validator_verdict: ValidatorVerdict,
     market_range: MarketRange,
+    cap: ClaimedCap,
     response: ProviderResponse | None,
     output: AdjusterOutput | None,
     latency_ms: int,
@@ -574,6 +709,12 @@ def _build_audit_payload(
     `request` carries the literal prompt (Phase 8.3) and requested model (Phase
     8.5.3) sent to the model; both are attached to the `llm_call` block on the live
     path and absent on the demo-fixture path.
+
+    `cap` becomes the top-level `claimed_cap` block (Prompt 37), present on every
+    row: the amount claimed, the range offered to the model, the model's own
+    figure and whether it was held. `output.recommended_settlement` is the
+    settlement on record — the held figure when `held` is true. `market_data`
+    keeps the market table's own floor and ceiling, unchanged in meaning.
     """
     # Decimal fields routed through `mode="json"` so the canonical
     # audit encoder (which refuses Decimal) sees only strings.
@@ -597,6 +738,7 @@ def _build_audit_payload(
             "floor": str(market_range.floor),
             "ceiling": str(market_range.ceiling),
         },
+        "claimed_cap": cap.audit_block(),
         "demo_fixture": demo_fixture,
         "llm_call": _llm_call_block(
             response, latency_ms, demo_fixture, request, provider_label

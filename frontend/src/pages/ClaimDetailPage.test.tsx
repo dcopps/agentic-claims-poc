@@ -13,6 +13,7 @@ import {
   CLAIM,
   DECIDED_AT,
   decisionRows,
+  notCoveredRows,
   RUN_SUMMARIES,
   RUNNING_SUMMARY,
   settledRows,
@@ -190,6 +191,18 @@ describe('ClaimDetailPage', () => {
     expect(screen.getByText('Human review')).toBeInTheDocument()
     expect(screen.queryByTestId('decision-card')).not.toBeInTheDocument()
     expect(runLines()[0]).toHaveTextContent('Awaiting human review')
+  })
+
+  // Prompt 37: a claim ruled not covered waits for a person with no figure.
+  it('reads a run ruled not covered on its line, and hands the panel the claim’s description', async () => {
+    stubClaim({ ...CLAIM, status: 'awaiting_human' }, [AWAITING_SUMMARY], notCoveredRows())
+    renderPage()
+    await awaitClaimant()
+    await waitFor(() => expect(screen.getByTestId('why-here')).toBeInTheDocument())
+    expect(runLines()[0]).toHaveTextContent('Sent to a person: ruled not covered')
+    expect(screen.getByTestId('claimant-description')).toHaveTextContent(CLAIM.narrative)
+    expect(screen.getByRole('button', { name: 'Confirm: not covered' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   })
 
   it('shows who rejected the claim, when, and their comment; the badge reads Rejected', async () => {

@@ -12,6 +12,10 @@ import {
   DECIDED_AT,
   decisionRows,
   guardrailFailureRows,
+  HELD_CAP,
+  cappedRows,
+  NOT_COVERED_RULE_FIRED,
+  notCoveredRows,
   settledRows,
 } from '../test/runFixtures'
 import { renderWithProviders, stubFetch } from '../test/utils'
@@ -456,5 +460,97 @@ describe('RunDetailPage watching a live run go to a person', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual(['Settlement over the $250,000 ceiling: $820,000'])
+  })
+})
+
+// Prompt 37: a run the not-covered rule ended after the Validator, read from
+// its five rows and watched live; and a figure held at the amount claimed.
+describe('RunDetailPage on a run ruled not covered', () => {
+  const ADJUSTER =
+    'Not run: the Validator ruled the loss not covered, so no settlement was estimated'
+  const GUARDRAIL = 'Not run: there is no settlement reasoning to check'
+  const cardButton = (label: string) => screen.getByText(label).closest('button')!
+
+  beforeEach(() => {
+    streamState.events = []
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reads the five rows: the rule in words, two cards Not run with their reasons', async () => {
+    stubFetch([
+      ['/api/runs/', { status: 'awaiting_human', escalation_decision: null }],
+      ['/api/audit', notCoveredRows()],
+      ['/api/claims/c1', CLAIM],
+    ])
+    renderWithProviders(<App />, { route: ROUTE })
+    await waitFor(() => expect(cardButton('Adjuster')).toHaveTextContent(ADJUSTER))
+    expect(cardButton('Guardrail')).toHaveTextContent(GUARDRAIL)
+    expect(cardButton('Validator')).toHaveTextContent('Not covered (92% confident)')
+    expect(screen.queryByText('Waiting')).not.toBeInTheDocument()
+    expect(screen.getByTestId('fired-rules')).toHaveTextContent(
+      'The Validator ruled the loss not covered',
+    )
+    expect(screen.getByText('Awaiting human review')).toBeInTheDocument()
+
+    // An opened Not run card says it has no record; it is not still waiting.
+    fireEvent.click(cardButton('Adjuster'))
+    expect(screen.getByText('This agent was not run, so it has no record.')).toBeInTheDocument()
+    expect(screen.queryByText(/Waiting for this agent/)).not.toBeInTheDocument()
+  })
+
+  it('turns the two cards to Not run live, when the decision arrives and before any row', () => {
+    stubFetch([])
+    const base = { correlation_id: 'cid-1', timestamp: 't' }
+    streamState.events = [
+      { ...base, event_type: 'pipeline_started', variant: 'default' },
+      {
+        ...base,
+        event_type: 'agent_completed',
+        agent: 'doc_parser',
+        duration_ms: 1300,
+        summary: { claim_type: 'flood' },
+      },
+      {
+        ...base,
+        event_type: 'agent_completed',
+        agent: 'validator',
+        duration_ms: 3000,
+        summary: { covered: false },
+      },
+      { ...base, event_type: 'escalation_decision', fired_rules: [NOT_COVERED_RULE_FIRED] },
+      {
+        ...base,
+        event_type: 'pipeline_completed',
+        status: 'awaiting_human',
+        summary: {
+          escalate: true,
+          fired_rules: ['validator_not_covered'],
+          reason: 'validator_not_covered',
+        },
+      },
+    ]
+    renderWithProviders(<App />, { route: STARTED_HERE })
+    expect(cardButton('Validator')).toHaveTextContent('Not covered')
+    expect(cardButton('Adjuster')).toHaveTextContent(ADJUSTER)
+    expect(cardButton('Guardrail')).toHaveTextContent(GUARDRAIL)
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('fired-rules')).toHaveTextContent(
+      'The Validator ruled the loss not covered',
+    )
+  })
+
+  it('says on the Adjuster card that its figure was held at the amount claimed', async () => {
+    stubFetch([
+      ['/api/runs/', { status: 'settled', escalation_decision: null }],
+      ['/api/audit', cappedRows('90000.00', HELD_CAP)],
+      ['/api/claims/c1', CLAIM],
+    ])
+    renderWithProviders(<App />, { route: ROUTE })
+    await waitFor(() =>
+      expect(cardButton('Adjuster')).toHaveTextContent(
+        'Recommends $90,000 (80% confident). The Adjuster’s own figure, $104,000, was above ' +
+          'the amount claimed and was held at it.',
+      ),
+    )
   })
 })

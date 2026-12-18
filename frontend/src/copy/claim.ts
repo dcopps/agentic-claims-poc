@@ -18,6 +18,8 @@ export type RunOutcome =
   // A person decided the run's claim: the human row sits under this run.
   | { kind: 'decided'; decision: HumanDecisionKind }
   | { kind: 'awaiting_human' }
+  // The run ended after the Validator: ruled not covered, with a person (Prompt 37).
+  | { kind: 'not_covered' }
   | { kind: 'running' }
 
 // The word for what a person did, shared by the run line, the run page's
@@ -72,6 +74,8 @@ export const claimCopy = {
       // The summary still says awaiting; the rows say a person has decided.
       case 'decided':
         return `${decisionWord(outcome.decision)} after human review`
+      case 'not_covered':
+        return 'Sent to a person: ruled not covered'
       default:
         return runStatusLabel(outcome.kind)
     }
@@ -107,6 +111,24 @@ export const claimCopy = {
   nameRequired: 'Enter your name to decide.',
   // The fourth sentence under the buttons (Prompt 31, O1): a decision is final.
   decisionCloses: 'Either decision closes the claim to further runs.',
+
+  // --- The panel on a run with no recommendation (Prompt 37): the Validator
+  // ruled the loss not covered, the Adjuster and the Guardrail were not run,
+  // and there is one decision to take. Approve is not offered, because the
+  // same button must not mean opposite things on two claims.
+  verdictHeading: 'The Validator’s verdict',
+  validatorReasoningHeading: 'The Validator’s reasoning',
+  descriptionHeading: 'The claimant’s description',
+  noRecommendation:
+    'None. The Adjuster was not run, because no settlement is due on a loss that is not covered.',
+  confirmNotCovered: 'Confirm: not covered',
+  confirmDoes: 'Confirm: not covered marks the claim Rejected; no settlement is made.',
+  approveNotOffered: 'There is no recommendation to approve, so Approve is not offered.',
+  ifYouDisagree:
+    'If you think the loss is covered, do not confirm. This system has no way yet to have the ' +
+    'claim valued against the Validator’s verdict; leave it awaiting review and take it up ' +
+    'outside the system.',
+  confirmCloses: 'Confirming closes the claim to further runs.',
 
   // --- The Decision card, in the panel's place once a person has decided.
   decisionHeading: 'Decision',

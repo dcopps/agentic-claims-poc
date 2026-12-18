@@ -213,13 +213,16 @@ function RunningBar({ agent, label, expectedMs, progress }: RunningBarProps) {
   )
 }
 
-// The expanded card reads the audit entry, not the SSE event. Three explicit
+// The expanded card reads the audit entry, not the SSE event. Four explicit
 // states: entry present → the record through the viewer; entry absent but the
 // agent reports done → an audit-integrity error (a completed agent must have
-// written an entry); otherwise → still in flight.
+// written an entry); the agent was never run → it has no record and never will
+// (Prompt 37; before it this case read as still waiting); otherwise → still in
+// flight.
 function ExpandedRecord({ auditEntry, status }: { auditEntry?: AuditEntry; status: AgentStatus }) {
   if (auditEntry) return <RecordView entry={auditEntry} />
   if (status === 'done') return <p className="text-sm text-red-600">{runCopy.recordMissing}</p>
+  if (status === 'not_run') return <p className="text-sm text-slate-500">{runCopy.recordNotRun}</p>
   return <p className="text-sm text-slate-500">{runCopy.recordPending}</p>
 }
 

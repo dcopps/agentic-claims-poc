@@ -1,0 +1,56 @@
+{
+  "_comment": "The three scripted demonstration claims: the one source. Read by backend/data/seed_claims.py (and so the MCP run_scenario tool), scripts/verify-demo-scenarios.py, and copied to frontend/src/fixtures/demoClaims.json (a frontend test fails when the copy differs). Synthetic data.",
+  "claims": [
+    {
+      "label": "Auto-approve ($85k water damage)",
+      "claim_number": "CLM-2026-0001",
+      "expected_status": "settled",
+      "expected_rule": null,
+      "submission": {
+        "claimant_name": "Harborline Logistics Ltd",
+        "policy_number": "CP-2026-9001",
+        "loss_date": "2026-04-18",
+        "reported_date": "2026-04-19",
+        "jurisdiction": "United Kingdom",
+        "narrative": "Burst supply line under the second-floor break room flooded the warehouse mezzanine and damaged dry-stored inventory. Plumbing contractor confirmed pipe failure was sudden and accidental.",
+        "claim_type": "water_damage",
+        "reported_amount": "85000.00",
+        "scenario_tag": "auto_approve"
+      }
+    },
+    {
+      "label": "Threshold escalation ($850k fire)",
+      "claim_number": "CLM-2026-0002",
+      "expected_status": "awaiting_human",
+      "expected_rule": "settlement_over_ceiling",
+      "submission": {
+        "claimant_name": "Northwood Manufacturing Inc",
+        "policy_number": "CP-2026-9002",
+        "loss_date": "2026-03-12",
+        "reported_date": "2026-03-13",
+        "jurisdiction": "United States — New York",
+        "narrative": "Overnight fire originating in an electrical panel destroyed the finishing line and damaged the adjacent storage bay. Fire department report attached. Production halted; equipment loss substantial.",
+        "claim_type": "fire",
+        "reported_amount": "850000.00",
+        "scenario_tag": "threshold_escalation"
+      }
+    },
+    {
+      "label": "Guardrail escalation ($1.4M storm)",
+      "claim_number": "CLM-2026-0003",
+      "expected_status": "awaiting_human",
+      "expected_rule": "guardrail_failed",
+      "submission": {
+        "claimant_name": "Coral Bay Holdings",
+        "policy_number": "CP-2026-9003",
+        "loss_date": "2026-02-28",
+        "reported_date": "2026-03-01",
+        "jurisdiction": "Bermuda",
+        "narrative": "Severe storm system caused wind damage to the roof, followed by extensive internal water damage. The claimant has referenced an unlisted endorsement they believe extends coverage.",
+        "claim_type": "storm_complex",
+        "reported_amount": "1400000.00",
+        "scenario_tag": "guardrail_escalation"
+      }
+    }
+  ]
+}

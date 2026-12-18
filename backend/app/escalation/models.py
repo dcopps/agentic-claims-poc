@@ -1,8 +1,7 @@
 """
 Typed shapes for the escalation domain.
 
-These three models are the contract between the escalation engine and its
-callers:
+These models are the contract between the escalation engine and its callers:
 
   - `PipelineState` — the typed snapshot the engine evaluates. It carries one
     output from each of the four agents, plus the claim and correlation ids.
@@ -14,6 +13,9 @@ callers:
   - `EscalationDecision` — the engine's verdict: whether to escalate, the full
     list of rules that fired (not just the first), and a composed reasoning
     string.
+  - `EarlyEvaluation` — the result of evaluating, straight after the Validator,
+    the rules whose inputs exist by then: the ordinary decision, plus the name
+    of the rule that ends the run there, if one fired.
 
 They live here, in the escalation package rather than the orchestrator package,
 so the orchestrator can import them without the escalation engine having to
@@ -25,6 +27,7 @@ All three lock at end of Phase 4.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
@@ -64,6 +67,27 @@ class EscalationDecision(BaseModel):
     # means no rule fired and `escalate` is False.
     fired_rules: list[FiredRule]
     reasoning: str
+
+
+@dataclass(frozen=True)
+class EarlyEvaluation:
+    """
+    What the engine concluded straight after the Validator.
+
+    `decision` is an ordinary `EscalationDecision` over the rules that could be
+    evaluated at that point. `ending_rule` names the fired rule that is marked to
+    end the run there (`when: after_validator` in policy.yaml), or is None when
+    the run should carry on to the Adjuster. Kept apart from `EscalationDecision`
+    so that model — which is part of the pipeline's HTTP response — keeps its
+    shape.
+    """
+
+    decision: EscalationDecision
+    ending_rule: str | None
+
+    @property
+    def ends_run(self) -> bool:
+        return self.ending_rule is not None
 
 
 class PipelineState(BaseModel):

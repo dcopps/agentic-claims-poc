@@ -9,6 +9,8 @@ import {
   CORAL_BAY_FLAG,
   guardrailFailureRows,
   guardrailThrewRows,
+  NOT_COVERED_REASONING,
+  notCoveredRows,
 } from '../test/runFixtures'
 import { renderWithProviders, stubFetch } from '../test/utils'
 import { HumanReviewPanel } from './HumanReviewPanel'
@@ -57,13 +59,17 @@ const COVERAGE: AuditEntry = {
 const withPassages = (): AuditEntry[] =>
   ceilingRows().map((row) => (row.step === 'coverage_check' ? COVERAGE : row))
 
-function renderPanel(rows: AuditEntry[], extra: { loading?: boolean; client?: QueryClient } = {}) {
+function renderPanel(
+  rows: AuditEntry[],
+  extra: { loading?: boolean; client?: QueryClient; description?: string } = {},
+) {
   return renderWithProviders(
     <HumanReviewPanel
       claimId="c1"
       correlationId="cid-1"
       rows={rows}
       loading={extra.loading ?? false}
+      description={extra.description}
     />,
     { client: extra.client },
   )
@@ -203,5 +209,117 @@ describe('HumanReviewPanel', () => {
     await user.type(screen.getByLabelText('Your name'), 'A. Reviewer')
     await user.click(screen.getByRole('button', { name: 'Reject' }))
     await waitFor(() => expect(screen.getByText(detail)).toBeInTheDocument())
+  })
+})
+
+// Prompt 37: a claim the Validator ruled not covered has no figure to review.
+// The panel shows the verdict and what it rested on, and offers one decision.
+describe('HumanReviewPanel on a run with no recommendation', () => {
+  const DESCRIPTION = 'River water entered the ground floor after two days of rain.'
+  let fetchMock: ReturnType<typeof stubFetch>
+  beforeEach(() => {
+    fetchMock = stubFetch([['human-decision', { status: 'aborted' }]])
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  // The not-covered rows, with the coverage_check carrying passages as a real one does.
+  const rows = (): AuditEntry[] =>
+    notCoveredRows().map((row) =>
+      row.step === 'coverage_check'
+        ? {
+            ...row,
+            payload: {
+              ...row.payload,
+              retrieval: COVERAGE.payload.retrieval,
+              verdict: {
+                ...(row.payload.verdict as Record<string, unknown>),
+                cited_chunks: [{ chunk_id: ID_EXCL, section: 'Exclusions' }],
+              },
+            },
+          }
+        : row,
+    )
+
+  it('shows the six sections in order, in the plan’s words', () => {
+    renderPanel(rows(), { description: DESCRIPTION })
+    const ids = [
+      'why-here',
+      'validator-verdict',
+      'validator-reasoning',
+      'passages',
+      'claimant-description',
+      'settlement',
+    ]
+    const sections = ids.map((id) => screen.getByTestId(id))
+    for (let i = 1; i < sections.length; i += 1) {
+      expect(before(sections[i - 1], sections[i])).toBe(true)
+    }
+    expect(sections[0]).toHaveTextContent('Why this claim is here')
+    expect(sections[0]).toHaveTextContent('The Validator ruled the loss not covered')
+    expect(sections[1]).toHaveTextContent('The Validator’s verdict')
+    expect(sections[1]).toHaveTextContent('Not covered (92% confident)')
+    expect(sections[2]).toHaveTextContent('The Validator’s reasoning')
+    expect(sections[2]).toHaveTextContent(NOT_COVERED_REASONING)
+    expect(within(sections[3]).getByRole('link', { name: 'Exclusions' })).toHaveAttribute(
+      'href',
+      `/policy#${ID_EXCL}`,
+    )
+    expect(within(sections[3]).getAllByText('cited')).toHaveLength(1)
+    expect(sections[4]).toHaveTextContent('The claimant’s description')
+    expect(sections[4]).toHaveTextContent(DESCRIPTION)
+    expect(sections[5]).toHaveTextContent('Recommended settlement')
+    expect(sections[5]).toHaveTextContent(
+      'None. The Adjuster was not run, because no settlement is due on a loss that is not covered.',
+    )
+    // Nothing of an ordinary run's evidence is left over.
+    expect(screen.queryByTestId('reasoning')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('guardrail-verdict')).not.toBeInTheDocument()
+  })
+
+  it('offers one button, Confirm: not covered, and no Approve or Reject', () => {
+    renderPanel(rows(), { description: DESCRIPTION })
+    expect(screen.getByRole('button', { name: 'Confirm: not covered' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('says under the button what it does and what a reviewer who disagrees should do', () => {
+    renderPanel(rows(), { description: DESCRIPTION })
+    const effects = within(screen.getByTestId('button-effects')).getAllByRole('listitem')
+    expect(effects.map((li) => li.textContent)).toEqual([
+      'Confirm: not covered marks the claim Rejected; no settlement is made.',
+      'There is no recommendation to approve, so Approve is not offered.',
+      'If you think the loss is covered, do not confirm. This system has no way yet to have ' +
+        'the claim valued against the Validator’s verdict; leave it awaiting review and take it ' +
+        'up outside the system.',
+      'Your name, your comment and the time are written to the audit trail under this run.',
+      'Confirming closes the claim to further runs.',
+    ])
+  })
+
+  it('records the confirmation as a rejection', async () => {
+    const user = userEvent.setup()
+    renderPanel(rows(), { description: DESCRIPTION })
+    await user.type(screen.getByLabelText('Your name'), 'A. Reviewer')
+    await user.click(screen.getByRole('button', { name: 'Confirm: not covered' }))
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/claims/c1/human-decision'),
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ decision: 'rejected', decided_by: 'A. Reviewer', comment: '' }),
+        }),
+      ),
+    )
+  })
+
+  it('leaves an ordinary run’s panel as it was: both buttons and the four sentences', () => {
+    renderPanel(ceilingRows())
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm: not covered' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('validator-verdict')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('button-effects')).getAllByRole('listitem')).toHaveLength(4)
   })
 })

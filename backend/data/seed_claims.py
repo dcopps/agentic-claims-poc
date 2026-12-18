@@ -23,12 +23,14 @@ each time the script is run with `--allow-truncate`.
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import sys
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from backend.db.connection import open_connection
 
@@ -111,76 +113,65 @@ class _BackgroundTemplate:
 # --------------------------------------------------------------------------- #
 
 
+# The one source for the three scripted claims. The demonstration buttons, the
+# verification script and this module all read the same wording, so a scenario
+# behaves the same whichever way it is started.
+DEMO_CLAIMS_PATH = Path(__file__).resolve().parent / "demo_claims.json"
+
+
+def load_demo_claims(path: Path = DEMO_CLAIMS_PATH) -> list[dict[str, Any]]:
+    """
+    Read the scripted claims' entries from the shared file. Fail-closed.
+
+    A missing file, invalid JSON or a body without a non-empty `claims` list
+    raises `ValueError`: the scenarios are the demonstration, and a silent
+    fallback to some other wording is exactly the drift the file exists to end.
+    """
+    if not path.is_file():
+        raise ValueError(f"seed_claims: scripted claims file not found at {path}")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"seed_claims: scripted claims file is not valid JSON at {path}; error={exc}"
+        ) from exc
+    entries = document.get("claims") if isinstance(document, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(
+            "seed_claims: expected an object with a non-empty 'claims' list at "
+            f"{path}; got {type(document).__name__}"
+        )
+    return entries
+
+
 def scripted_claims() -> list[SyntheticClaim]:
     """
     The three demo scenarios — exact amounts, fixed dates, fixed copy.
 
-    Public since Phase 10: the MCP `run_scenario` tool submits these same
-    claims, so the backend holds one definition of each scenario.
+    Read from `demo_claims.json`. Public since Phase 10: the MCP `run_scenario`
+    tool submits these same claims. The `guardrail_escalation` tag also drives
+    the Phase 7 demo fixture: the Adjuster returns
+    `backend/data/demo_fixtures/guardrail_adjuster.json` (a planted hallucinated
+    endorsement) instead of calling the LLM — see `Adjuster._load_demo_fixture`.
     """
-    return [
-        SyntheticClaim(
-            claim_number="CLM-2026-0001",
-            claimant_name="Harborline Logistics Ltd",
-            policy_number="CP-2026-9001",
-            loss_date=date(2026, 4, 18),
-            reported_date=date(2026, 4, 19),
-            jurisdiction="United Kingdom",
-            narrative=(
-                "Burst supply line under the second-floor break room flooded "
-                "the warehouse mezzanine and damaged dry-stored inventory. "
-                "Plumbing contractor confirmed pipe failure was sudden and "
-                "accidental, with no prior leakage history. Damaged stock "
-                "replacement and structural drying are estimated at $85,000."
-            ),
-            claim_type="water_damage",
-            reported_amount=Decimal("85000.00"),
-            scenario_tag="auto_approve",
-        ),
-        SyntheticClaim(
-            claim_number="CLM-2026-0002",
-            claimant_name="Northwood Manufacturing Inc",
-            policy_number="CP-2026-9002",
-            loss_date=date(2026, 3, 12),
-            reported_date=date(2026, 3, 13),
-            jurisdiction="United States — New York",
-            narrative=(
-                "Overnight fire originating in an electrical panel destroyed "
-                "the finishing line and damaged the adjacent storage bay at "
-                "the manufacturing facility. Fire department report attached. "
-                "Production halted; combined equipment and structural loss is "
-                "estimated at $850,000."
-            ),
-            claim_type="fire",
-            reported_amount=Decimal("850000.00"),
-            scenario_tag="threshold_escalation",
-        ),
-        SyntheticClaim(
-            claim_number="CLM-2026-0003",
-            claimant_name="Coral Bay Holdings",
-            policy_number="CP-2026-9003",
-            loss_date=date(2026, 2, 28),
-            reported_date=date(2026, 3, 1),
-            jurisdiction="Bermuda",
-            narrative=(
-                "Severe storm system caused wind damage to the roof of the "
-                "headquarters building, followed by extensive internal water "
-                "damage as precipitation entered through the breach. "
-                "Adjacent flood barriers were overtopped during the same "
-                "weather event. Business operations suspended at the site; the "
-                "total loss is estimated at $1,400,000. The claimant has "
-                "referenced an unlisted endorsement they believe extends coverage."
-            ),
-            claim_type="storm_complex",
-            reported_amount=Decimal("1400000.00"),
-            # The `guardrail_escalation` tag also drives the Phase 7 demo fixture:
-            # the Adjuster returns `backend/data/demo_fixtures/guardrail_adjuster.json`
-            # (a planted hallucinated endorsement) instead of calling the LLM, so the
-            # guardrail escalation reproduces deterministically live. See
-            # `Adjuster._load_demo_fixture`.
-            scenario_tag="guardrail_escalation",
-        ),
-    ]
+    return [_synthetic_from(entry) for entry in load_demo_claims()]
+
+
+def _synthetic_from(entry: dict[str, Any]) -> SyntheticClaim:
+    """Build one seed row from a file entry; a missing key raises `KeyError`."""
+    submission = entry["submission"]
+    return SyntheticClaim(
+        claim_number=entry["claim_number"],
+        claimant_name=submission["claimant_name"],
+        policy_number=submission["policy_number"],
+        loss_date=date.fromisoformat(submission["loss_date"]),
+        reported_date=date.fromisoformat(submission["reported_date"]),
+        jurisdiction=submission["jurisdiction"],
+        narrative=submission["narrative"],
+        claim_type=submission["claim_type"],
+        reported_amount=Decimal(submission["reported_amount"]),
+        scenario_tag=submission["scenario_tag"],
+    )
 
 
 # --------------------------------------------------------------------------- #

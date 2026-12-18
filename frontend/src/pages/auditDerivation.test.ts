@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { AuditEntry } from '../api/types'
 import {
   abortedRows,
+  cappedRows,
   ceilingRows,
   decisionRows,
   guardrailFailureRows,
   guardrailThrewRows,
+  HELD_CAP,
+  notCoveredRows,
   settledRows,
 } from '../test/runFixtures'
 import {
@@ -152,5 +155,27 @@ describe('extractPrompt, isDemoFixture and deriveStartedAt', () => {
     ).toBe('2026-11-15T15:09:03.9+00:00')
     expect(deriveStartedAt(settledRows())).toBe(settledRows()[0].created_at)
     expect(deriveStartedAt([])).toBeUndefined()
+  })
+})
+
+// Prompt 37: the five records of a run ruled not covered, and a held figure.
+describe('rowSentence for Prompt 37', () => {
+  it('reads a run ruled not covered in five sentences', () => {
+    expect(notCoveredRows().map(rowSentence)).toEqual([
+      'Run started: Standard run',
+      'Summarised the claim (Water damage)',
+      'Not covered (92% confident)',
+      'Sent to a person: The Validator ruled the loss not covered',
+      'Awaiting human review: the Validator ruled the loss not covered; the Adjuster and the ' +
+        'Guardrail were not run',
+    ])
+  })
+
+  it('gives the settlement record the run page’s held-figure sentence', () => {
+    const row = cappedRows('90000.00', HELD_CAP).find((r) => r.step === 'settlement_estimate')!
+    expect(rowSentence(row)).toBe(
+      'Recommends $90,000 (80% confident). The Adjuster’s own figure, $104,000, was above ' +
+        'the amount claimed and was held at it.',
+    )
   })
 })

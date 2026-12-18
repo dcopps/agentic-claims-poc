@@ -13,13 +13,19 @@ import { claimTypeLabel, guardrailFinding } from './labels'
 export const RULE_THRESHOLDS: Record<string, string> = {
   settlement_over_ceiling: '250000',
   validator_confidence_floor: '0.65',
-  adjuster_confidence_floor: '0.75',
+  adjuster_confidence_floor: '0.70',
 }
 
 // The description the orchestrator writes on the synthetic guardrail_failed
 // rule when the Guardrail itself threw (fail-closed), as distinct from the
 // policy file's "Guardrail output check did not pass".
 export const FAIL_CLOSED_DESCRIPTION = 'Guardrail check raised an exception; failing closed'
+
+// The rule that ends a run after the Validator (Prompt 37), and its line under
+// *Why it went to a person*. The name is what policy.yaml and the audit rows
+// carry; the pages recognise a run with no recommendation by it.
+export const NOT_COVERED_RULE = 'validator_not_covered'
+const NOT_COVERED_LINE = 'The Validator ruled the loss not covered'
 
 // The message shape of the Adjuster's market-range failure, the one abort the
 // background claims produce today. Captures the claim type between the quotes.
@@ -28,6 +34,12 @@ const MARKET_LOOKUP = /^MarketDataTable\.lookup: unknown claim_type '([^']+)'/
 export const runCopy = {
   waiting: 'Waiting',
   notRun: (stoppedAt: string) => `Not run: the run stopped at the ${stoppedAt}`,
+  // A run the rule `validator_not_covered` ended after the Validator (Prompt
+  // 37): the two later agents were never asked, and each card says why.
+  notRunNotCovered: {
+    adjuster: 'Not run: the Validator ruled the loss not covered, so no settlement was estimated',
+    guardrail: 'Not run: there is no settlement reasoning to check',
+  } as Record<string, string>,
   failed: (reason: string) => `Failed: ${reason}`,
   guardrailThrew: 'Failed: the check itself raised an error, so the claim went to a person',
   notFound: 'Run not found.',
@@ -56,6 +68,8 @@ export const runCopy = {
   recordPending: 'Waiting for this agent to complete…',
   recordMissing:
     'Audit entry not found for this completed agent — this may indicate a write failure.',
+  // An opened card for an agent the run never reached (Prompt 37).
+  recordNotRun: 'This agent was not run, so it has no record.',
 
   docParser: (claimType: string) => `Summarised the claim (${claimTypeLabel(claimType)})`,
   // The confidence is optional because a live `agent_completed` event carries
@@ -67,6 +81,16 @@ export const runCopy = {
       ? `Recommends ${formatUsd(settlement)} from the fixed demonstration file, no model call` +
         confident(confidence)
       : `Recommends ${formatUsd(settlement)}${confident(confidence)}`,
+  // After the Adjuster's sentence when code held its figure at the amount
+  // claimed (Prompt 37): both figures are in the record, and the page says so.
+  figureHeld: (modelFigure: string) =>
+    `The Adjuster’s own figure, ${formatUsd(modelFigure)}, was above the amount claimed and ` +
+    'was held at it.',
+  // After the Adjuster's sentence when the amount claimed sat below the market
+  // range's floor, so the range offered was one figure.
+  singleFigureRange:
+    'The amount claimed is below the usual range for a loss of this kind, so the range offered ' +
+    'was that single figure.',
   guardrailPassed: (refusedCount: number) =>
     refusedCount === 0
       ? 'Passed'
@@ -108,6 +132,8 @@ export function ruleLine(rule: FiredRule): string {
       return rule.description === FAIL_CLOSED_DESCRIPTION
         ? 'Guardrail check itself failed, so the claim went to a person'
         : 'Guardrail check did not pass'
+    case 'validator_not_covered':
+      return NOT_COVERED_LINE
     case 'claim_type_watchlist':
       return 'Claim type is on the watchlist'
     case 'claimant_watchlist':

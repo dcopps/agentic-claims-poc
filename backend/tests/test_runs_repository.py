@@ -281,7 +281,8 @@ def test_compare_same_claim_reveals_diff(
     stub_embedder: Callable[[str], np.ndarray],
 ) -> None:
     # Same claim (water_damage / $85k → moderate band [50k, 200k]), two runs.
-    # Run A settles; run B returns a different in-band settlement with a low
+    # Run A settles; run B returns a different figure inside the offered range
+    # (the band, stopped at the amount claimed: [50k, 85k]) with a low
     # adjuster confidence, tripping the adjuster-confidence floor. The structured
     # fields are now record-sourced, so the variant difference is expressed
     # through the Adjuster's confidence and in-range value, not a settlement jump
@@ -290,14 +291,14 @@ def test_compare_same_claim_reveals_diff(
     claim_id, run_a = _run(clean_db, db_settings, prompt_loader, stub_embedder, chunk_id, section)
     _claim, run_b = _run(
         clean_db, db_settings, prompt_loader, stub_embedder, chunk_id, section,
-        claim_id=claim_id, settlement="120000.00", confidence=0.6,
+        claim_id=claim_id, settlement="70000.00", confidence=0.6,
     )
     comparison = RunsRepository.compare(
         clean_db, run_a.correlation_id, run_b.correlation_id
     )
     assert comparison.diff.settlement_changed is True
     assert comparison.diff.settlement_a == "85000.00"
-    assert comparison.diff.settlement_b == "120000.00"
+    assert comparison.diff.settlement_b == "70000.00"
     assert comparison.diff.escalation_changed is True
     assert "adjuster_confidence_floor" in comparison.diff.fired_rules_added
 

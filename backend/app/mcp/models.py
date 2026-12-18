@@ -344,6 +344,15 @@ class ModelUse(BaseModel):
     source: SourceRef
 
 
+class AgentNotRun(BaseModel):
+    """An agent a run did not call, and the reason, in a sentence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str
+    reason: str
+
+
 class DecisionExplanation(BaseModel):
     """The composed account of one run, every section tagged with its row."""
 
@@ -361,6 +370,10 @@ class DecisionExplanation(BaseModel):
     settlement: SettlementExplanation | None
     guardrail: GuardrailExplanation | None
     escalation: EscalationExplanation | None
+    # Agents the run did not call, with the reason. Empty on an ordinary run; on
+    # a run that ended at the Validator it says why `settlement` and `guardrail`
+    # are null, so a reader is not left to infer it.
+    agents_not_run: list[AgentNotRun] = []
     human_decision: HumanDecisionExplanation | None
     models: list[ModelUse]
     chain: ChainVerificationReport

@@ -9,7 +9,7 @@
 import type { AuditEntry, ClaimStatus, FiredRule, RunStatus, RunSummary } from '../api/types'
 import type { HumanDecisionKind, RunOutcome } from '../copy/claim'
 import { FAIL_CLOSED_DESCRIPTION } from '../copy/run'
-import { agentLabel, deriveAbort, deriveFiredRules } from './runDerivation'
+import { agentLabel, deriveAbort, deriveFiredRules, endedNotCovered } from './runDerivation'
 
 /** A person's decision, from the `human` audit row api/human.py writes. */
 export interface HumanDecision {
@@ -59,6 +59,10 @@ export function deriveRunOutcome(status: RunStatus, rows: AuditEntry[]): RunOutc
       const abort = deriveAbort(rows, [])
       return { kind: 'aborted', failingAgent: abort ? agentLabel(abort.failingAgent) : undefined }
     }
+    // Awaiting a person either way; the rows say whether there is a figure to
+    // review or the run ended at the Validator's verdict (Prompt 37).
+    case 'awaiting_human':
+      return endedNotCovered(rows, []) ? { kind: 'not_covered' } : { kind: status }
     default:
       return { kind: status }
   }

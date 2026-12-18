@@ -6,7 +6,7 @@ import type { AuditEntry } from '../api/types'
 import { claimCopy } from '../copy/claim'
 import { ruleLine } from '../copy/run'
 import { deriveWhyHere } from '../pages/claimDerivation'
-import { deriveCards } from '../pages/runDerivation'
+import { deriveCards, endedNotCovered } from '../pages/runDerivation'
 import { Badge, Button, Card, Spinner } from './ui'
 import { WakingNotice } from './WakingNotice'
 
@@ -18,6 +18,10 @@ interface HumanReviewPanelProps {
   correlationId: string
   rows: AuditEntry[]
   loading: boolean
+  // The claim's stored description, shown on a run with no recommendation,
+  // where the reviewer weighs the Validator's verdict against the claimant's
+  // own words. The claim page has the record; the rows do not carry it whole.
+  description?: string
 }
 
 // The human review panel (Phase 6; rewritten by Prompt 30). The evidence is the
@@ -25,7 +29,17 @@ interface HumanReviewPanelProps {
 // the order a reviewer needs it: why the claim is here, the figure, the
 // reasoning, the Guardrail's verdict, the passages. The sentences are the run
 // page's own, so a reviewer reads one vocabulary on both pages.
-export function HumanReviewPanel({ claimId, correlationId, rows, loading }: HumanReviewPanelProps) {
+//
+// A run the Validator's not-covered verdict ended has no figure to review
+// (Prompt 37): the panel then shows the verdict and what it rested on, and
+// offers the one decision there is, confirming it.
+export function HumanReviewPanel({
+  claimId,
+  correlationId,
+  rows,
+  loading,
+  description,
+}: HumanReviewPanelProps) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,12 +63,23 @@ export function HumanReviewPanel({ claimId, correlationId, rows, loading }: Huma
     }
   }
 
+  const noRecommendation = endedNotCovered(rows, [])
   return (
     <Card title={claimCopy.panelHeading}>
       {loading && <Spinner label={claimCopy.loadingEvidence} />}
       <WakingNotice waiting={loading} />
-      {rows.length > 0 && <Evidence rows={rows} />}
-      <DecisionForm busy={busy} error={error} onDecide={decide} />
+      {rows.length > 0 &&
+        (noRecommendation ? (
+          <NotCoveredEvidence rows={rows} description={description} />
+        ) : (
+          <Evidence rows={rows} />
+        ))}
+      <DecisionForm
+        busy={busy}
+        error={error}
+        onDecide={decide}
+        noRecommendation={noRecommendation}
+      />
     </Card>
   )
 }
@@ -104,6 +129,45 @@ function Evidence({ rows }: { rows: AuditEntry[] }) {
         </Section>
       )}
       <Passages coverage={coverage} />
+    </dl>
+  )
+}
+
+// The evidence on a run with no recommendation, in the order a reviewer needs
+// it: why the claim is here, the verdict, its reasoning, the passages it was
+// shown, the claimant's own description, and the plain statement that no
+// figure exists. The last section is there so its absence is never read as a
+// fault in the page.
+function NotCoveredEvidence({ rows, description }: { rows: AuditEntry[]; description?: string }) {
+  const rules = deriveWhyHere(rows)
+  const coverage = rows.find((r) => r.step === 'coverage_check')?.payload
+  const reasoning = obj(coverage?.verdict).reasoning
+  return (
+    <dl className="space-y-3 text-sm">
+      <Section heading={claimCopy.whyHeading} testId="why-here">
+        <ul className="list-disc pl-5 text-slate-700">
+          {rules.map((rule) => (
+            <li key={rule.name}>{ruleLine(rule)}</li>
+          ))}
+        </ul>
+      </Section>
+      <Section heading={claimCopy.verdictHeading} testId="validator-verdict">
+        {deriveCards(rows, []).validator.summary}
+      </Section>
+      {typeof reasoning === 'string' && reasoning !== '' && (
+        <Section heading={claimCopy.validatorReasoningHeading} testId="validator-reasoning">
+          <p className="text-slate-700">{reasoning}</p>
+        </Section>
+      )}
+      <Passages coverage={coverage} />
+      {description && (
+        <Section heading={claimCopy.descriptionHeading} testId="claimant-description">
+          <p className="whitespace-pre-wrap text-slate-700">{description}</p>
+        </Section>
+      )}
+      <Section heading={claimCopy.settlementHeading} testId="settlement">
+        {claimCopy.noRecommendation}
+      </Section>
     </dl>
   )
 }
@@ -172,14 +236,18 @@ interface DecisionFormProps {
   busy: boolean
   error: string | null
   onDecide: (decision: Decision, decidedBy: string, comment: string) => void
+  // No figure exists to approve: one button, which records a rejection.
+  noRecommendation: boolean
 }
 
 const INPUT_CLASS = 'rounded border border-slate-300 px-2 py-1 text-sm'
 
-// Labelled inputs, the two buttons, and under them what each does. The buttons
+// Labelled inputs, the buttons, and under them what each does. The buttons
 // stay disabled until a name is typed, and a line says so (plan D5), as the
-// Claims page explains its disabled action.
-function DecisionForm({ busy, error, onDecide }: DecisionFormProps) {
+// Claims page explains its disabled action. On a run with no recommendation
+// the one button is *Confirm: not covered*; the backend refuses an approval
+// there too, so the rule does not rest on this page.
+function DecisionForm({ busy, error, onDecide, noRecommendation }: DecisionFormProps) {
   const [decidedBy, setDecidedBy] = useState('')
   const [comment, setComment] = useState('')
   const id = useId()
@@ -204,24 +272,47 @@ function DecisionForm({ busy, error, onDecide }: DecisionFormProps) {
         />
       </LabelledField>
       {error && <p className="text-red-600">{error}</p>}
-      <div className="space-x-2">
-        <Button onClick={() => onDecide('approved', decidedBy, comment)} disabled={busy || !named}>
-          {claimCopy.approve}
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => onDecide('rejected', decidedBy, comment)}
-          disabled={busy || !named}
-        >
-          {claimCopy.reject}
-        </Button>
-      </div>
+      <DecisionButtons
+        disabled={busy || !named}
+        noRecommendation={noRecommendation}
+        onDecide={(decision) => onDecide(decision, decidedBy, comment)}
+      />
       {!named && (
         <p className="text-xs text-slate-500" data-testid="name-required">
           {claimCopy.nameRequired}
         </p>
       )}
-      <WhatTheButtonsDo />
+      <WhatTheButtonsDo noRecommendation={noRecommendation} />
+    </div>
+  )
+}
+
+interface DecisionButtonsProps {
+  disabled: boolean
+  noRecommendation: boolean
+  onDecide: (decision: Decision) => void
+}
+
+// Approve and Reject on a run with a figure; on a run without one, the single
+// confirmation, which is stored as a rejection so nothing downstream changes.
+function DecisionButtons({ disabled, noRecommendation, onDecide }: DecisionButtonsProps) {
+  if (noRecommendation) {
+    return (
+      <div>
+        <Button variant="danger" onClick={() => onDecide('rejected')} disabled={disabled}>
+          {claimCopy.confirmNotCovered}
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <div className="space-x-2">
+      <Button onClick={() => onDecide('approved')} disabled={disabled}>
+        {claimCopy.approve}
+      </Button>
+      <Button variant="danger" onClick={() => onDecide('rejected')} disabled={disabled}>
+        {claimCopy.reject}
+      </Button>
     </div>
   )
 }
@@ -246,13 +337,26 @@ function LabelledField({
   )
 }
 
-function WhatTheButtonsDo() {
+function WhatTheButtonsDo({ noRecommendation }: { noRecommendation: boolean }) {
+  const lines = noRecommendation
+    ? [
+        claimCopy.confirmDoes,
+        claimCopy.approveNotOffered,
+        claimCopy.ifYouDisagree,
+        claimCopy.decisionRecorded,
+        claimCopy.confirmCloses,
+      ]
+    : [
+        claimCopy.approveDoes,
+        claimCopy.rejectDoes,
+        claimCopy.decisionRecorded,
+        claimCopy.decisionCloses,
+      ]
   return (
     <ul className="space-y-0.5 text-xs text-slate-600" data-testid="button-effects">
-      <li>{claimCopy.approveDoes}</li>
-      <li>{claimCopy.rejectDoes}</li>
-      <li>{claimCopy.decisionRecorded}</li>
-      <li>{claimCopy.decisionCloses}</li>
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
     </ul>
   )
 }

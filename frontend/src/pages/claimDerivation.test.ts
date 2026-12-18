@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { claimCopy } from '../copy/claim'
 import { FAIL_CLOSED_DESCRIPTION, ruleLine } from '../copy/run'
 import {
   abortedRows,
@@ -7,6 +8,7 @@ import {
   DECIDED_AT,
   decisionRows,
   guardrailThrewRows,
+  notCoveredRows,
   RUN_SUMMARIES,
   settledRows,
 } from '../test/runFixtures'
@@ -126,5 +128,34 @@ describe('deriveWhyHere', () => {
   it('is empty for a run that settled', () => {
     expect(deriveWhyHere(settledRows())).toEqual([])
     expect(AWAITING_SUMMARY.escalate).toBe(true)
+  })
+})
+
+// Prompt 37: a run that ended at the Validator's verdict says so on its line.
+describe('a run ruled not covered', () => {
+  it('reads "Sent to a person: ruled not covered" until a person decides', () => {
+    const outcome = deriveRunOutcome('awaiting_human', notCoveredRows())
+    expect(outcome).toEqual({ kind: 'not_covered' })
+    expect(claimCopy.runOutcome(outcome)).toBe('Sent to a person: ruled not covered')
+    // An ordinary referral keeps its word.
+    expect(claimCopy.runOutcome(deriveRunOutcome('awaiting_human', ceilingRows()))).toBe(
+      'Awaiting human review',
+    )
+  })
+
+  it('gives way to the decision once the human row is under the run', () => {
+    const rows = [
+      ...notCoveredRows(),
+      ...decisionRows('rejected').filter((r) => r.agent === 'human'),
+    ]
+    expect(claimCopy.runOutcome(deriveRunOutcome('awaiting_human', rows))).toBe(
+      'Rejected after human review',
+    )
+  })
+
+  it('gives the reviewer the rule in words', () => {
+    expect(deriveWhyHere(notCoveredRows()).map(ruleLine)).toEqual([
+      'The Validator ruled the loss not covered',
+    ])
   })
 })

@@ -1,10 +1,17 @@
 """
 Escalation policy engine.
 
-The engine answers one question: after all four agents have run, must this claim
-go to a human? It loads a declarative rule set from `policy.yaml` once at
-startup and evaluates it against a `PipelineState` with OR semantics — any
-single rule firing escalates, and every rule that fires is recorded.
+The engine answers one question: must this claim go to a human? It loads a
+declarative rule set from `policy.yaml` once at startup and evaluates it with OR
+semantics — any single rule firing escalates, and every rule that fires is
+recorded.
+
+It is asked twice in a run. `evaluate_after_validator` is asked straight after
+the Validator and applies the rules whose inputs exist by then; if a rule marked
+`when: after_validator` fires, the run ends there and the Adjuster and Guardrail
+are never called. `evaluate` is asked after the Guardrail and applies every
+rule. Both go through the same per-rule code, so a rule means the same thing
+wherever it is asked.
 
 Two layers, deliberately separated:
 
@@ -13,9 +20,10 @@ Two layers, deliberately separated:
     the first request. The YAML is validated through `PolicyDocument`, whose
     Literal-typed fields reject an unknown rule name, an unknown threshold field,
     or an unknown comparator at parse time — no hand-rolled allow-list needed.
-  - **Evaluate** (`evaluate`) — a pure function on a typed input. No I/O, no
-    clock, no randomness. Given the same state it returns the same decision,
-    which is what makes it cheap to unit-test exhaustively.
+  - **Evaluate** (`evaluate`, `evaluate_after_validator`) — pure functions on
+    typed inputs. No I/O, no clock, no randomness. Given the same inputs they
+    return the same decision, which is what makes them cheap to unit-test
+    exhaustively.
 
 Fail-closed posture: if evaluating any individual rule raises — for instance a
 future caller hands in a `PipelineState` built via `model_construct` with a hole
@@ -29,15 +37,21 @@ from __future__ import annotations
 import logging
 import operator
 from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from backend.app.agents.adjuster_models import AdjusterOutput
+from backend.app.agents.doc_parser_models import DocParserOutput
+from backend.app.agents.guardrail_models import GuardrailOutput
+from backend.app.agents.validator_models import ValidatorVerdict
 from backend.app.escalation.models import (
+    EarlyEvaluation,
     EscalationDecision,
     FiredRule,
     PipelineState,
@@ -45,15 +59,18 @@ from backend.app.escalation.models import (
 
 _logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 # Maximum bytes we will read from the policy file. The real file is well under
 # a kilobyte; the cap guards against the path being pointed at something huge.
 _MAX_POLICY_BYTES = 64 * 1024
 
-# The four recognised hard-rule names and the three recognised threshold fields.
+# The recognised hard-rule names and the three recognised threshold fields.
 # Expressed as Literals so the YAML schema validation rejects anything else at
 # load — an unknown name is a configuration error, surfaced before the first
 # request rather than swallowed at evaluation time.
 _HardRuleName = Literal[
+    "validator_not_covered",
     "guardrail_failed",
     "claim_type_watchlist",
     "claimant_watchlist",
@@ -65,6 +82,40 @@ _ThresholdField = Literal[
     "adjuster_confidence",
 ]
 _Comparator = Literal[">", "<", ">=", "<="]
+
+# The point in a run at which a hard rule that fires ends it (see policy.yaml).
+_When = Literal["after_validator", "after_guardrail"]
+
+# Rules and threshold fields that read the Adjuster's or the Guardrail's output.
+# They cannot be evaluated straight after the Validator, so the early evaluation
+# leaves them for the full one. Everything not listed here reads only the parsed
+# claim and the Validator's verdict.
+_HARD_RULES_NEEDING_LATER_AGENTS = frozenset({"guardrail_failed"})
+_FIELDS_NEEDING_LATER_AGENTS = frozenset({"adjuster_settlement", "adjuster_confidence"})
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    """
+    What the rules read, at either evaluation.
+
+    After the Guardrail all four outputs are present. Straight after the
+    Validator the last two are None, and only rules that do not read them are
+    evaluated. A rule that reaches for an output that is not there raises, and
+    the per-rule guard turns that into a fail-closed escalation.
+    """
+
+    doc_parser_output: DocParserOutput
+    validator_verdict: ValidatorVerdict
+    adjuster_output: AdjusterOutput | None = None
+    guardrail_output: GuardrailOutput | None = None
+
+
+def _require(value: _T | None, what: str) -> _T:
+    """Return `value`, or raise naming the missing output (caught fail-closed)."""
+    if value is None:
+        raise ValueError(f"EscalationPolicy: the {what} is not available at this evaluation")
+    return value
 
 # Comparator symbol -> the operator applied as `operator(observed, threshold)`.
 # Decimal is used on both sides so six-figure monetary comparisons are exact.
@@ -78,10 +129,14 @@ _COMPARATORS: dict[str, Callable[[Decimal, Decimal], bool]] = {
 # Threshold field name -> accessor extracting its value from the state as a
 # Decimal. Confidence floats are routed through `str` first so the Decimal
 # carries the exact decimal the model emitted, not a binary-float approximation.
-_FIELD_ACCESSORS: dict[str, Callable[[PipelineState], Decimal]] = {
-    "adjuster_settlement": lambda s: s.adjuster_output.recommended_settlement,
+_FIELD_ACCESSORS: dict[str, Callable[[_Inputs], Decimal]] = {
+    "adjuster_settlement": lambda s: _require(
+        s.adjuster_output, "Adjuster's output"
+    ).recommended_settlement,
     "validator_confidence": lambda s: Decimal(str(s.validator_verdict.confidence)),
-    "adjuster_confidence": lambda s: Decimal(str(s.adjuster_output.confidence)),
+    "adjuster_confidence": lambda s: Decimal(
+        str(_require(s.adjuster_output, "Adjuster's output").confidence)
+    ),
 }
 
 
@@ -108,6 +163,19 @@ class _HardRuleSpec(BaseModel):
     # The Literal makes an unknown hard-rule name a load-time schema failure.
     name: _HardRuleName
     description: str
+    when: _When = "after_guardrail"
+
+    @model_validator(mode="after")
+    def _early_rule_must_be_evaluable_early(self) -> _HardRuleSpec:
+        # A rule marked to end the run after the Validator has to be decidable
+        # there. Marking one that reads a later agent's output would make it fire
+        # fail-closed on every run and send every claim to a person.
+        if self.when == "after_validator" and self.name in _HARD_RULES_NEEDING_LATER_AGENTS:
+            raise ValueError(
+                f"hard rule {self.name!r} reads the output of an agent that runs after "
+                "the Validator, so it cannot be marked when: after_validator"
+            )
+        return self
 
 
 class _ThresholdRuleSpec(BaseModel):
@@ -123,11 +191,15 @@ class _ThresholdRuleSpec(BaseModel):
 
 
 class PolicyDocument(BaseModel):
-    """The validated shape of `policy.yaml`. Locks at end of Phase 4."""
+    """The validated shape of `policy.yaml`."""
 
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1]
+    # Exactly the one rule-set version this code understands; any other number is
+    # refused at load. The version is written into every escalation decision's
+    # audit row, so a file and an engine that disagreed about it would make the
+    # trail name a rule set that did not judge the run.
+    version: Literal[2]
     watchlists: _Watchlists
     cross_jurisdictional_markers: list[str]
     hard_rules: list[_HardRuleSpec]
@@ -140,7 +212,7 @@ class PolicyDocument(BaseModel):
 
 
 class EscalationPolicy:
-    """Evaluates a loaded policy against a `PipelineState`."""
+    """Evaluates a loaded policy, after the Validator and after the Guardrail."""
 
     def __init__(self, document: PolicyDocument) -> None:
         self._doc = document
@@ -184,25 +256,63 @@ class EscalationPolicy:
             ) from exc
         return cls(document)
 
+    @property
+    def version(self) -> int:
+        """The rule set's version, recorded in every escalation decision's audit row."""
+        return self._doc.version
+
     def evaluate(self, state: PipelineState) -> EscalationDecision:
         """
-        Apply every rule to `state` and combine with OR semantics.
+        Apply every rule to the finished run and combine with OR semantics.
 
         Each rule is evaluated under a guard: a rule that raises (a holed state,
         a detector bug) escalates fail-closed rather than aborting the pipeline
         or being read as "did not fire". The fired list captures every rule that
-        fired, in policy order.
+        fired, in policy order. `validator_not_covered` is among them: the
+        orchestrator ends such a run before it gets here, and the rule is applied
+        here too so it holds wherever the engine is asked.
         """
+        inputs = _Inputs(
+            doc_parser_output=state.doc_parser_output,
+            validator_verdict=state.validator_verdict,
+            adjuster_output=state.adjuster_output,
+            guardrail_output=state.guardrail_output,
+        )
+        return _decision(self._fired(inputs, early=False))
+
+    def evaluate_after_validator(
+        self, doc_parser_output: DocParserOutput, validator_verdict: ValidatorVerdict
+    ) -> EarlyEvaluation:
+        """
+        Apply, straight after the Validator, the rules whose inputs exist by then.
+
+        Rules that read the Adjuster's or the Guardrail's output are left for
+        `evaluate`. The result names the first fired rule marked
+        `when: after_validator`, if any: that rule ends the run. A rule that
+        fires here without that mark (a watchlist, a low Validator confidence)
+        is reported alongside and does not end the run; it fires again in the
+        full evaluation. Same fail-closed guard as `evaluate`.
+        """
+        inputs = _Inputs(
+            doc_parser_output=doc_parser_output, validator_verdict=validator_verdict
+        )
+        fired = self._fired(inputs, early=True)
+        ending = {spec.name for spec in self._doc.hard_rules if spec.when == "after_validator"}
+        ending_rule = next((rule.name for rule in fired if rule.name in ending), None)
+        return EarlyEvaluation(decision=_decision(fired), ending_rule=ending_rule)
+
+    def _fired(self, inputs: _Inputs, *, early: bool) -> list[FiredRule]:
+        """Every rule that fires on `inputs`, in policy order."""
         fired: list[FiredRule] = []
         for hard in self._doc.hard_rules:
-            fired.extend(self._eval_hard(hard, state))
+            if early and hard.name in _HARD_RULES_NEEDING_LATER_AGENTS:
+                continue
+            fired.extend(self._eval_hard(hard, inputs))
         for threshold in self._doc.threshold_rules:
-            fired.extend(self._eval_threshold(threshold, state))
-        return EscalationDecision(
-            escalate=len(fired) > 0,
-            fired_rules=fired,
-            reasoning=_compose_reasoning(fired),
-        )
+            if early and threshold.field in _FIELDS_NEEDING_LATER_AGENTS:
+                continue
+            fired.extend(self._eval_threshold(threshold, inputs))
+        return fired
 
     # ------------------------------------------------------------------ #
     # Per-rule evaluation. Each returns a 0-or-1-element list so `evaluate`
@@ -210,7 +320,7 @@ class EscalationPolicy:
     # ------------------------------------------------------------------ #
 
     def _eval_hard(
-        self, spec: _HardRuleSpec, state: PipelineState
+        self, spec: _HardRuleSpec, state: _Inputs
     ) -> list[FiredRule]:
         try:
             if not self._detect_hard(spec.name, state):
@@ -222,7 +332,7 @@ class EscalationPolicy:
             return [_fail_closed_rule(spec.name, "hard", spec.description, exc)]
 
     def _eval_threshold(
-        self, spec: _ThresholdRuleSpec, state: PipelineState
+        self, spec: _ThresholdRuleSpec, state: _Inputs
     ) -> list[FiredRule]:
         try:
             observed = _FIELD_ACCESSORS[spec.field](state)
@@ -239,10 +349,12 @@ class EscalationPolicy:
         except Exception as exc:  # noqa: BLE001 — fail-closed is the whole point
             return [_fail_closed_rule(spec.name, "threshold", spec.description, exc)]
 
-    def _detect_hard(self, name: str, state: PipelineState) -> bool:
+    def _detect_hard(self, name: str, state: _Inputs) -> bool:
         """Dispatch a hard rule to its detector. Returns True iff it fires."""
+        if name == "validator_not_covered":
+            return not state.validator_verdict.covered
         if name == "guardrail_failed":
-            return not state.guardrail_output.passed
+            return not _require(state.guardrail_output, "Guardrail's output").passed
         if name == "claim_type_watchlist":
             return _normalise(state.doc_parser_output.claim_type) in self._claim_type_watch
         if name == "claimant_watchlist":
@@ -302,6 +414,15 @@ def _fail_closed_rule(
         name=name,
         rule_type=narrowed,
         description=f"{description} — {reason}",
+    )
+
+
+def _decision(fired: list[FiredRule]) -> EscalationDecision:
+    """Combine the fired rules with OR semantics into the engine's verdict."""
+    return EscalationDecision(
+        escalate=len(fired) > 0,
+        fired_rules=fired,
+        reasoning=_compose_reasoning(fired),
     )
 
 

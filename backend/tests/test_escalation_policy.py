@@ -24,7 +24,7 @@ from backend.app.agents.adjuster_models import AdjusterOutput
 from backend.app.agents.doc_parser_models import DocParserOutput
 from backend.app.agents.guardrail_models import GuardrailFlag, GuardrailOutput
 from backend.app.agents.validator_models import CitedChunk, ValidatorVerdict
-from backend.app.escalation.models import PipelineState
+from backend.app.escalation.models import EarlyEvaluation, PipelineState
 from backend.app.escalation.policy import EscalationPolicy, PolicyDocument
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +92,7 @@ def _policy(
     """Build an in-memory policy with the locked rules; watchlists overridable."""
     document = PolicyDocument.model_validate(
         {
-            "version": 1,
+            "version": 2,
             "watchlists": {
                 "claim_types": claim_types or [],
                 "claimants": claimants or [],
@@ -101,6 +101,11 @@ def _policy(
                 markers if markers is not None else ["/", "multi-jurisdiction", "cross-border"]
             ),
             "hard_rules": [
+                {
+                    "name": "validator_not_covered",
+                    "when": "after_validator",
+                    "description": "The Validator ruled the loss not covered",
+                },
                 {"name": "guardrail_failed", "description": "Guardrail did not pass"},
                 {"name": "claim_type_watchlist", "description": "Claim type watchlisted"},
                 {"name": "claimant_watchlist", "description": "Claimant watchlisted"},
@@ -307,7 +312,7 @@ def _write_policy(path: Path, body: str) -> None:
 
 
 _VALID_BODY = """
-version: 1
+version: 2
 watchlists:
   claim_types: []
   claimants: []
@@ -326,7 +331,9 @@ threshold_rules:
 
 def test_load_bad_version_raises(tmp_path: Path) -> None:
     path = tmp_path / "p.yaml"
-    _write_policy(path, _VALID_BODY.replace("version: 1", "version: 2"))
+    # Version 1 was the rule set before `validator_not_covered`; the engine
+    # accepts exactly the version it knows.
+    _write_policy(path, _VALID_BODY.replace("version: 2", "version: 1"))
     with pytest.raises(ValueError) as exc:
         EscalationPolicy.load_from_yaml(path)
     assert "schema validation" in str(exc.value)
@@ -363,3 +370,134 @@ def test_load_unparseable_value_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError) as exc:
         EscalationPolicy.load_from_yaml(path)
     assert "schema validation" in str(exc.value)
+
+
+# --------------------------------------------------------------------------- #
+# Prompt 37 — the evaluation straight after the Validator
+# --------------------------------------------------------------------------- #
+
+
+def _early(policy: EscalationPolicy, state: PipelineState) -> EarlyEvaluation:
+    return policy.evaluate_after_validator(state.doc_parser_output, state.validator_verdict)
+
+
+def _not_covered(state: PipelineState, confidence: float = 0.9) -> PipelineState:
+    verdict = state.validator_verdict.model_copy(
+        update={"covered": False, "confidence": confidence}
+    )
+    return state.model_copy(update={"validator_verdict": verdict})
+
+
+def test_shipped_policy_is_version_two_and_has_the_rule() -> None:
+    policy = EscalationPolicy.load_from_yaml(POLICY_PATH)
+    assert policy.version == 2
+    early = _early(policy, _not_covered(_state()))
+    assert early.ending_rule == "validator_not_covered"
+    assert early.decision.fired_rules[0].description == "The Validator ruled the loss not covered"
+
+
+def test_covered_verdict_does_not_end_the_run() -> None:
+    early = _early(_policy(), _state())
+    assert early.ends_run is False
+    assert early.ending_rule is None
+    assert early.decision.escalate is False
+    assert early.decision.fired_rules == []
+
+
+def test_not_covered_verdict_ends_the_run() -> None:
+    early = _early(_policy(), _not_covered(_state()))
+    assert early.ends_run is True
+    assert early.ending_rule == "validator_not_covered"
+    assert early.decision.escalate is True
+    assert [(r.name, r.rule_type) for r in early.decision.fired_rules] == [
+        ("validator_not_covered", "hard")
+    ]
+
+
+def test_every_rule_evaluable_early_is_recorded_alongside() -> None:
+    policy = _policy(claim_types=["water_damage"], claimants=["harborline logistics ltd"])
+    state = _not_covered(_state(jurisdiction="UK / Ireland"), confidence=0.5)
+    early = _early(policy, state)
+    assert early.ending_rule == "validator_not_covered"
+    assert [r.name for r in early.decision.fired_rules] == [
+        "validator_not_covered",
+        "claim_type_watchlist",
+        "claimant_watchlist",
+        "cross_jurisdictional",
+        "validator_confidence_floor",
+    ]
+
+
+def test_an_early_rule_without_the_mark_fires_and_does_not_end_the_run() -> None:
+    """A low Validator confidence on a covered claim is reported, and the run goes on."""
+    early = _early(_policy(), _state(validator_confidence=0.5))
+    assert [r.name for r in early.decision.fired_rules] == ["validator_confidence_floor"]
+    assert early.decision.escalate is True
+    assert early.ends_run is False
+
+
+def test_early_evaluation_leaves_later_agents_rules_alone() -> None:
+    """Rules that read the Adjuster or the Guardrail are neither fired nor failed closed."""
+    state = _state(settlement="900000.00", adjuster_confidence=0.1, guardrail_passed=False)
+    early = _early(_policy(), state)
+    assert early.decision.fired_rules == []
+    # The full evaluation fires all three.
+    assert {r.name for r in _policy().evaluate(state).fired_rules} == {
+        "guardrail_failed",
+        "settlement_over_ceiling",
+        "adjuster_confidence_floor",
+    }
+
+
+def test_full_evaluation_also_knows_the_rule() -> None:
+    """Unreachable in a run, and held all the same: the rule is true wherever it is asked."""
+    decision = _policy().evaluate(_not_covered(_state()))
+    assert decision.escalate is True
+    assert "validator_not_covered" in [r.name for r in decision.fired_rules]
+
+
+def test_early_rule_that_cannot_be_evaluated_fails_closed_and_ends_the_run() -> None:
+    state = _state()
+    holed = ValidatorVerdict.model_construct(confidence=0.9)  # no `covered`
+    early = _policy().evaluate_after_validator(state.doc_parser_output, holed)
+    fired = {r.name: r for r in early.decision.fired_rules}
+    assert "failing closed" in fired["validator_not_covered"].description
+    assert early.ends_run is True
+
+
+def _with_when(value: str) -> str:
+    """`_VALID_BODY` with `when: <value>` added to its one hard rule (guardrail_failed)."""
+    marker = "    description: d\nthreshold"
+    assert _VALID_BODY.count(marker) == 1
+    return _VALID_BODY.replace(marker, f"    description: d\n    when: {value}\nthreshold")
+
+
+def test_load_unknown_when_raises(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    _write_policy(
+        path,
+        _with_when("later"),
+    )
+    with pytest.raises(ValueError) as exc:
+        EscalationPolicy.load_from_yaml(path)
+    assert "schema validation" in str(exc.value)
+    assert "after_validator" in str(exc.value)
+
+
+def test_load_refuses_an_early_mark_on_a_rule_that_needs_a_later_agent(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    _write_policy(
+        path,
+        _with_when("after_validator"),
+    )
+    with pytest.raises(ValueError) as exc:
+        EscalationPolicy.load_from_yaml(path)
+    assert "cannot be marked when: after_validator" in str(exc.value)
+
+
+def test_when_defaults_to_after_guardrail(tmp_path: Path) -> None:
+    path = tmp_path / "p.yaml"
+    _write_policy(path, _VALID_BODY)
+    policy = EscalationPolicy.load_from_yaml(path)
+    # No rule is marked to end the run early, so nothing can end it early.
+    assert _early(policy, _not_covered(_state())).ends_run is False

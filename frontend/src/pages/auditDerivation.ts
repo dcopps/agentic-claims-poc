@@ -8,7 +8,13 @@ import { auditCopy } from '../copy/audit'
 import { claimCopy, decisionWord } from '../copy/claim'
 import { formatDateTime } from '../copy/format'
 import { readableFallback, runStatusLabel } from '../copy/labels'
-import { FAIL_CLOSED_DESCRIPTION, failureReason, ruleLine, runCopy } from '../copy/run'
+import {
+  FAIL_CLOSED_DESCRIPTION,
+  failureReason,
+  NOT_COVERED_RULE,
+  ruleLine,
+  runCopy,
+} from '../copy/run'
 import { deriveDecision } from './claimDerivation'
 import { AGENTS, agentLabel, deriveAbort, deriveFiredRules, describeRow } from './runDerivation'
 
@@ -71,9 +77,7 @@ export function rowSentence(entry: AuditEntry): string {
         settlement: str(payload.settlement) || undefined,
       })
     case 'pipeline_awaiting_human':
-      return payload.reason === 'guardrail_threw'
-        ? `${runStatusLabel('awaiting_human')}: ${ruleLine(FAIL_CLOSED_RULE)}`
-        : runStatusLabel('awaiting_human')
+      return awaitingSentence(payload)
     case 'pipeline_aborted':
       return abortSentence(entry)
     case 'human_approval':
@@ -82,6 +86,16 @@ export function rowSentence(entry: AuditEntry): string {
     default:
       return readableFallback(entry.step)
   }
+}
+
+// The awaiting row says why when the run did not end the ordinary way: the
+// Guardrail itself threw, or the not-covered rule ended it after the Validator.
+function awaitingSentence(payload: Payload): string {
+  if (payload.reason === 'guardrail_threw') {
+    return `${runStatusLabel('awaiting_human')}: ${ruleLine(FAIL_CLOSED_RULE)}`
+  }
+  if (payload.reason === NOT_COVERED_RULE) return auditCopy.awaitingNotCovered
+  return runStatusLabel('awaiting_human')
 }
 
 // An agent's row: its error block means the model call failed (the abort row

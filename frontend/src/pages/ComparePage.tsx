@@ -33,6 +33,14 @@ export function ComparePage() {
   )
 }
 
+// A run with no Guardrail result (it ended at the Validator's verdict, or broke
+// earlier) has nothing to report; the cell says so, not "null" (Prompt 37).
+const GUARDRAIL_NOT_RUN = 'not run'
+
+function guardrailCell(passed: boolean | null): string {
+  return passed === null ? GUARDRAIL_NOT_RUN : String(passed)
+}
+
 function DiffTable({ diff }: { diff: DiffSummary }) {
   const hl = (changed: boolean) => (changed ? 'bg-amber-100' : '')
   return (
@@ -57,8 +65,8 @@ function DiffTable({ diff }: { diff: DiffSummary }) {
         </tr>
         <tr className={hl(diff.guardrail_changed)}>
           <td className="py-1">Guardrail passed</td>
-          <td>{String(diff.guardrail_passed_a)}</td>
-          <td>{String(diff.guardrail_passed_b)}</td>
+          <td>{guardrailCell(diff.guardrail_passed_a)}</td>
+          <td>{guardrailCell(diff.guardrail_passed_b)}</td>
         </tr>
         <tr>
           <td className="py-1">Fired rules Δ</td>

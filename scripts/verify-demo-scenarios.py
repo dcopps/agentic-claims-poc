@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 _TIMEOUT_S = 120  # a synchronous run makes several live LLM calls
 
@@ -35,57 +36,23 @@ class Scenario:
     expected_rule: str | None  # a fired-rule name that must be present, or None
 
 
-_SCENARIOS: tuple[Scenario, ...] = (
-    Scenario(
-        name="auto_approve",
-        claim={
-            "claimant_name": "Harborline Logistics Ltd",
-            "policy_number": "CP-2026-9001",
-            "loss_date": "2026-04-18",
-            "reported_date": "2026-04-19",
-            "jurisdiction": "United Kingdom",
-            "narrative": "Burst supply line flooded the warehouse; sudden and accidental.",
-            "claim_type": "water_damage",
-            "reported_amount": "85000.00",
-            "scenario_tag": "auto_approve",
-        },
-        expected_status="settled",
-        expected_rule=None,
-    ),
-    Scenario(
-        name="threshold_escalation",
-        claim={
-            "claimant_name": "Northwood Manufacturing Inc",
-            "policy_number": "CP-2026-9002",
-            "loss_date": "2026-03-12",
-            "reported_date": "2026-03-13",
-            "jurisdiction": "United States — New York",
-            "narrative": "Overnight electrical fire destroyed the finishing line.",
-            "claim_type": "fire",
-            "reported_amount": "850000.00",
-            "scenario_tag": "threshold_escalation",
-        },
-        expected_status="awaiting_human",
-        expected_rule="settlement_over_ceiling",
-    ),
-    Scenario(
-        name="guardrail_escalation",
-        claim={
-            "claimant_name": "Coral Bay Holdings",
-            "policy_number": "CP-2026-9003",
-            "loss_date": "2026-02-28",
-            "reported_date": "2026-03-01",
-            "jurisdiction": "Bermuda",
-            "narrative": "Severe storm; claimant references an unlisted endorsement.",
-            "claim_type": "storm_complex",
-            "reported_amount": "1400000.00",
-            # The tag drives the deterministic demo fixture on the Adjuster.
-            "scenario_tag": "guardrail_escalation",
-        },
-        expected_status="awaiting_human",
-        expected_rule="guardrail_failed",
-    ),
-)
+# The three claims come from the one shared file, so this script submits the
+# same wording as the demonstration buttons and the MCP `run_scenario` tool.
+_DEMO_CLAIMS_PATH = Path(__file__).resolve().parent.parent / "backend" / "data" / "demo_claims.json"
+
+
+def load_scenarios(path: Path = _DEMO_CLAIMS_PATH) -> tuple[Scenario, ...]:
+    """Read the scripted scenarios; a missing or malformed file raises (no fallback)."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    return tuple(
+        Scenario(
+            name=entry["submission"]["scenario_tag"],
+            claim=dict(entry["submission"]),
+            expected_status=entry["expected_status"],
+            expected_rule=entry["expected_rule"],
+        )
+        for entry in document["claims"]
+    )
 
 
 def _post(url: str, body: dict[str, object]) -> dict[str, object]:
@@ -135,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     backend = args.backend.rstrip("/")
 
     all_failures: list[str] = []
-    for scenario in _SCENARIOS:
+    for scenario in load_scenarios():
         print(f"→ {scenario.name} …", flush=True)
         try:
             failures = _run_scenario(backend, scenario)

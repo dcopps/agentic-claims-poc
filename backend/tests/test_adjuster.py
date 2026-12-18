@@ -174,8 +174,9 @@ def test_evaluate_returns_typed_result_inside_range(
     validator_verdict: ValidatorVerdict,
 ) -> None:
     claim_id = _insert_claim_stub(clean_db)
-    # 85_000 lands in water_damage / moderate (50_000..200_000); the
-    # model returns 85_000 — inside the range.
+    # 85_000 lands in water_damage / moderate (50_000..200_000). The range
+    # offered stops at the amount claimed, so it is 50_000..85_000; the
+    # model returns 85_000 — inside it.
     mock_provider.response_text = _valid_output_json("85000.00")
 
     adjuster = _build_adjuster(
@@ -203,8 +204,8 @@ def test_evaluate_returns_typed_result_inside_range(
     assert call.agent == "adjuster"
     assert call.step == "settlement_estimate"
     assert call.response_format == "json"
-    assert "50000" in call.user  # range floor in the user prompt
-    assert "200000" in call.user  # range ceiling
+    assert "[50000, 85000.00]" in call.user  # the offered range: floor, amount claimed
+    assert "200000" not in call.user  # the market ceiling is never shown
     assert "settlement adjuster" in call.system
 
     # Audit row written.
@@ -262,8 +263,8 @@ def test_evaluate_captures_literal_prompt_in_audit(
     assert row is not None
     prompt = row[0]["llm_call"]["prompt"]
     assert isinstance(prompt["system"], str) and prompt["system"]
-    # The market range was substituted into the user prompt (no placeholder left).
-    assert "50000" in prompt["user"] and "200000" in prompt["user"]
+    # The offered range was substituted into the user prompt (no placeholder left).
+    assert "[50000, 85000.00]" in prompt["user"]
     assert "{range_floor}" not in prompt["user"]
     assert prompt["user"] == mock_provider.calls[0].user
 
@@ -637,7 +638,7 @@ def test_lookup_threads_correct_range_for_fire_severe(
     market_data_table: object,
     validator_verdict: ValidatorVerdict,
 ) -> None:
-    """A fire claim at $850k routes to fire / severe (500k..1.5M)."""
+    """A fire claim at $850k routes to fire / severe (500k..1.5M), offered to 850k."""
     claim_id = _insert_claim_stub(clean_db)
     parsed = DocParserOutput(
         loss_date=date(2026, 3, 12),
@@ -671,7 +672,8 @@ def test_lookup_threads_correct_range_for_fire_severe(
     assert result.market_range.claim_type == "fire"
     assert result.market_range.severity == "severe"
     assert result.market_range.floor == Decimal("500000")
-    assert result.market_range.ceiling == Decimal("1500000")
+    # The result is held to the offered range, whose ceiling is the amount claimed.
+    assert result.market_range.ceiling == Decimal("850000.00")
 
 
 # --------------------------------------------------------------------------- #

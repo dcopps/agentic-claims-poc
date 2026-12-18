@@ -125,24 +125,6 @@ _MAX_YAML_BYTES = 256 * 1024
 # silently corrupt the index.
 _LOCKED_EMBEDDING_DIMENSION = 384
 
-# Locked enumeration of escalation hard rules. Listed once and reused
-# as the default for the model field and as the Literal arguments below
-# so divergence cannot creep in. The Literal values must match this
-# tuple exactly.
-HardRule = Literal[
-    "guardrail_failed",
-    "claim_type_watchlist",
-    "claimant_watchlist",
-    "cross_jurisdictional",
-]
-
-_DEFAULT_HARD_RULES: tuple[HardRule, ...] = (
-    "guardrail_failed",
-    "claim_type_watchlist",
-    "claimant_watchlist",
-    "cross_jurisdictional",
-)
-
 # Mapping from named env-var alias to the dotted nested-settings path the
 # value should populate. Listed once so the propagation loop is data-driven
 # and a future addition is a one-line change.
@@ -620,31 +602,20 @@ class PipelineSettings(BaseModel):
 
 class EscalationSettings(BaseModel):
     """
-    Escalation policy parameters.
+    Where the escalation rule set lives.
 
-    Mirrors the locked decisions in `CLAUDE.md`'s Architectural Decisions
-    block exactly: hard rules are always-escalate categories, threshold
-    rules trigger when monetary or confidence floors are breached.
-
-    Phase 4 note: `policy.yaml` (located by `policy_path`) is the single
-    authoritative source the `EscalationPolicy` engine evaluates. The numeric
-    fields below (`auto_approve_ceiling`, `validator_confidence_floor`,
-    `adjuster_confidence_floor`, `hard_rules`) are *superseded* by that file for
-    rule evaluation and are retained only for interface stability; they ship
-    with values identical to `policy.yaml` so there is no divergence.
-
-    Decimal is used for `auto_approve_ceiling` so monetary comparisons are
-    exact — float drift at six-figure values is a real, documented risk.
+    `policy.yaml` (located by `policy_path`) is the only copy of the rules and
+    thresholds: the `EscalationPolicy` engine loads and evaluates it, and
+    nothing here repeats its values. Until Prompt 37 this model also carried
+    `auto_approve_ceiling`, `validator_confidence_floor`,
+    `adjuster_confidence_floor` and `hard_rules`, which nothing read; a second
+    copy that cannot change behaviour can only mislead, so they were removed.
+    Unknown keys are forbidden, so a local `settings.yaml` that still sets one of
+    them is refused at start-up with a message naming the key.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    auto_approve_ceiling: Decimal = Decimal("250000")
-    validator_confidence_floor: float = Field(default=0.65, ge=0.0, le=1.0)
-    adjuster_confidence_floor: float = Field(default=0.75, ge=0.0, le=1.0)
-    hard_rules: list[HardRule] = Field(
-        default_factory=lambda: list(_DEFAULT_HARD_RULES)
-    )
     policy_path: Path = Path("backend/app/escalation/policy.yaml")
 
 

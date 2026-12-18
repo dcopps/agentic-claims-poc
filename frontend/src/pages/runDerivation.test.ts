@@ -3,12 +3,17 @@ import type { PipelineEvent } from '../api/types'
 import {
   ABORT_MESSAGE,
   abortedRows,
+  cappedRows,
   CEILING_RULE,
   ceilingRows,
   GUARDRAIL_RULE,
   guardrailFailureRows,
   guardrailThrewRows,
+  HELD_CAP,
+  NOT_COVERED_RULE_FIRED,
+  notCoveredRows,
   settledRows,
+  SINGLE_FIGURE_CAP,
 } from '../test/runFixtures'
 import {
   deriveAbort,
@@ -17,6 +22,7 @@ import {
   deriveFiredRules,
   deriveStatus,
   deriveVariant,
+  endedNotCovered,
 } from './runDerivation'
 
 function event(partial: Partial<PipelineEvent> & { event_type: string }): PipelineEvent {
@@ -353,6 +359,154 @@ describe('deriveClaimId', () => {
     expect(deriveClaimId([], [], undefined)).toBeUndefined()
     expect(deriveClaimId([], [event({ event_type: 'agent_started', agent: 'doc_parser' })])).toBe(
       undefined,
+    )
+  })
+})
+
+// Prompt 37: a run the not-covered rule ended has five rows; the two agents
+// that were never asked read Not run with the reason, from the rows or live.
+describe('deriveCards for a run ruled not covered', () => {
+  const ADJUSTER =
+    'Not run: the Validator ruled the loss not covered, so no settlement was estimated'
+  const GUARDRAIL = 'Not run: there is no settlement reasoning to check'
+
+  it('reads the five rows: two agents done, two not run with their reasons', () => {
+    const cards = deriveCards(notCoveredRows(), [])
+    expect(cards.doc_parser.status).toBe('done')
+    expect(cards.validator).toMatchObject({
+      status: 'done',
+      summary: 'Not covered (92% confident)',
+    })
+    expect(cards.adjuster).toEqual({ status: 'not_run', summary: ADJUSTER })
+    expect(cards.guardrail).toEqual({ status: 'not_run', summary: GUARDRAIL })
+    expect(deriveStatus(notCoveredRows(), [])).toBe('awaiting_human')
+    expect(deriveFiredRules(notCoveredRows(), [])).toEqual([NOT_COVERED_RULE_FIRED])
+  })
+
+  it('knows the run from any one witness: the awaiting row, the decision row, the live events', () => {
+    const rows = notCoveredRows()
+    expect(endedNotCovered(rows, [])).toBe(true)
+    expect(
+      endedNotCovered(
+        rows.filter((r) => r.step !== 'escalation_decision'),
+        [],
+      ),
+    ).toBe(true)
+    expect(
+      endedNotCovered(
+        rows.filter((r) => r.step !== 'pipeline_awaiting_human'),
+        [],
+      ),
+    ).toBe(true)
+    expect(
+      endedNotCovered(
+        [],
+        [event({ event_type: 'escalation_decision', fired_rules: [NOT_COVERED_RULE_FIRED] })],
+      ),
+    ).toBe(true)
+    expect(
+      endedNotCovered(
+        [],
+        [
+          event({
+            event_type: 'pipeline_completed',
+            status: 'awaiting_human',
+            summary: { escalate: true, reason: 'validator_not_covered' },
+          }),
+        ],
+      ),
+    ).toBe(true)
+    expect(endedNotCovered(ceilingRows(), [])).toBe(false)
+    expect(endedNotCovered(guardrailThrewRows(), [])).toBe(false)
+    expect(endedNotCovered(abortedRows(), [])).toBe(false)
+  })
+
+  it('turns the two cards to Not run the moment the live decision arrives, before any row', () => {
+    const live = [
+      event({ event_type: 'pipeline_started', variant: 'default' }),
+      event({ event_type: 'agent_started', agent: 'doc_parser' }),
+      event({
+        event_type: 'agent_completed',
+        agent: 'doc_parser',
+        duration_ms: 1300,
+        summary: { claim_type: 'flood' },
+      }),
+      event({ event_type: 'agent_started', agent: 'validator' }),
+      event({
+        event_type: 'agent_completed',
+        agent: 'validator',
+        duration_ms: 3000,
+        summary: { covered: false },
+      }),
+    ]
+    // Before the decision the two cards are still waiting: nothing says otherwise yet.
+    expect(deriveCards([], live).adjuster.status).toBe('queued')
+    const decided = [
+      ...live,
+      event({ event_type: 'escalation_decision', fired_rules: [NOT_COVERED_RULE_FIRED] }),
+    ]
+    const cards = deriveCards([], decided)
+    expect(cards.validator.summary).toBe('Not covered')
+    expect(cards.adjuster).toEqual({ status: 'not_run', summary: ADJUSTER })
+    expect(cards.guardrail).toEqual({ status: 'not_run', summary: GUARDRAIL })
+  })
+
+  it('never calls an agent Not run that the stream shows at work', () => {
+    const cards = deriveCards(
+      [],
+      [
+        event({ event_type: 'agent_started', agent: 'adjuster' }),
+        event({ event_type: 'escalation_decision', fired_rules: [NOT_COVERED_RULE_FIRED] }),
+      ],
+    )
+    expect(cards.adjuster.status).toBe('running')
+    expect(cards.guardrail.status).toBe('not_run')
+  })
+
+  it('leaves an ordinary run’s missing cards as Waiting', () => {
+    const rows = ceilingRows().filter(
+      (r) => r.step !== 'settlement_estimate' && r.step !== 'output_check',
+    )
+    expect(deriveCards(rows, []).adjuster).toEqual({ status: 'queued', summary: 'Waiting' })
+  })
+})
+
+describe('the Adjuster card and the amount claimed', () => {
+  it('says the model’s figure was held, with both figures', () => {
+    expect(deriveCards(cappedRows('90000.00', HELD_CAP), []).adjuster.summary).toBe(
+      'Recommends $90,000 (80% confident). The Adjuster’s own figure, $104,000, was above ' +
+        'the amount claimed and was held at it.',
+    )
+  })
+
+  it('says the range offered was one figure when the amount claimed is below the market floor', () => {
+    const rows = cappedRows('110000.00', SINGLE_FIGURE_CAP, '120000.00')
+    expect(deriveCards(rows, []).adjuster.summary).toBe(
+      'Recommends $110,000 (80% confident). The amount claimed is below the usual range for a ' +
+        'loss of this kind, so the range offered was that single figure.',
+    )
+  })
+
+  it('adds nothing for an ordinary figure, a claim exactly at the floor, or a row with no block', () => {
+    const ordinary = { ...HELD_CAP, model_figure: '82500.00', held: false }
+    expect(deriveCards(cappedRows('82500.00', ordinary), []).adjuster.summary).toBe(
+      'Recommends $82,500 (80% confident)',
+    )
+    const atFloor = { ...SINGLE_FIGURE_CAP, amount_claimed: '120000.00' }
+    expect(deriveCards(cappedRows('120000.00', atFloor, '120000.00'), []).adjuster.summary).toBe(
+      'Recommends $120,000 (80% confident)',
+    )
+    expect(deriveCards(settledRows(), []).adjuster.summary).toBe(
+      'Recommends $82,500 (85% confident)',
+    )
+  })
+
+  it('says both when a held figure met a single-figure range', () => {
+    const both = { ...SINGLE_FIGURE_CAP, model_figure: '130000.00', held: true }
+    expect(deriveCards(cappedRows('110000.00', both, '120000.00'), []).adjuster.summary).toBe(
+      'Recommends $110,000 (80% confident). The Adjuster’s own figure, $130,000, was above ' +
+        'the amount claimed and was held at it. The amount claimed is below the usual range for ' +
+        'a loss of this kind, so the range offered was that single figure.',
     )
   })
 })

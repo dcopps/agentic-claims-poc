@@ -3,7 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunListItem } from '../api/types'
 import { tooltips } from '../copy/tooltips'
-import { CLAIM, decisionRows, settledRows } from '../test/runFixtures'
+import {
+  cappedRows,
+  CLAIM,
+  decisionRows,
+  HELD_CAP,
+  notCoveredRows,
+  settledRows,
+} from '../test/runFixtures'
 import { renderWithProviders, stubFetch } from '../test/utils'
 import { AuditPage } from './AuditPage'
 
@@ -173,6 +180,35 @@ describe('AuditPage: finding a run', () => {
 
 describe('AuditPage: a run’s records', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  // Prompt 37: five records, the last saying where the other two went.
+  it('reads a run ruled not covered: five records and the reason on the last', async () => {
+    stubAudit([], notCoveredRows())
+    renderWithProviders(<AuditPage />, { route: ROUTE })
+    expect(await screen.findByTestId('audit-run-line')).toHaveTextContent(
+      'Sent to a person: ruled not covered',
+    )
+    const table = screen.getByRole('table', { name: 'Records' })
+    const bodyRows = within(table).getAllByRole('row').slice(1)
+    expect(bodyRows).toHaveLength(5)
+    expect(bodyRows[3]).toHaveTextContent(
+      'Sent to a person: The Validator ruled the loss not covered',
+    )
+    expect(bodyRows[4]).toHaveTextContent(
+      'Awaiting human review: the Validator ruled the loss not covered; the Adjuster and the ' +
+        'Guardrail were not run',
+    )
+  })
+
+  it('reads a held figure on the settlement record in the run page’s sentence', async () => {
+    stubAudit([], cappedRows('90000.00', HELD_CAP))
+    renderWithProviders(<AuditPage />, { route: ROUTE })
+    const table = await screen.findByRole('table', { name: 'Records' })
+    expect(table).toHaveTextContent(
+      'Recommends $90,000 (80% confident). The Adjuster’s own figure, $104,000, was above ' +
+        'the amount claimed and was held at it.',
+    )
+  })
 
   it('names the claim and the run, and reads every record as a sentence', async () => {
     stubAudit()

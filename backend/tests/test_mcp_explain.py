@@ -262,3 +262,32 @@ def test_strip_prompts_removes_only_the_prompt_and_copies() -> None:
     assert stripped == {"llm_call": {"provider": "anthropic"}, "x": 1}
     assert "prompt" in payload["llm_call"]  # the original is untouched
     assert strip_prompts({"no_call": True}) == {"no_call": True}
+
+
+# --------------------------------------------------------------------------- #
+# Prompt 37
+# --------------------------------------------------------------------------- #
+
+
+def test_ordinary_run_names_no_agent_as_not_run() -> None:
+    assert _compose(fixture_entries()).agents_not_run == []  # type: ignore[attr-defined]
+
+
+def test_held_figure_is_reported_as_the_settlement_on_record() -> None:
+    """`recommended` is the settlement on record; the row keeps the model's own figure."""
+    entries = fixture_entries()
+    index = next(i for i, e in enumerate(entries) if e.step == "settlement_estimate")
+    payload = dict(entries[index].payload)
+    payload["output"] = {**payload["output"], "recommended_settlement": "85000.00"}
+    payload["claimed_cap"] = {
+        "amount_claimed": "85000.00",
+        "offered_floor": "50000",
+        "offered_ceiling": "85000.00",
+        "model_figure": "104000.00",
+        "held": True,
+    }
+    entries[index] = _with_payload(entries[index], **payload)
+    explanation = _compose(entries)
+    assert explanation.settlement is not None  # type: ignore[attr-defined]
+    assert explanation.settlement.recommended == "85000.00"  # type: ignore[attr-defined]
+    assert explanation.agents_not_run == []  # type: ignore[attr-defined]

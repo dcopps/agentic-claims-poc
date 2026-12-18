@@ -7,12 +7,18 @@ tamper-evident ledger) under the claim's most recent run's correlation_id, and t
 claim's status is moved to a terminal state — `settled` on approval, `aborted` on
 rejection. No new `claim_status` values: the *reason* lives in the audit entry.
 
+Approval means "the Adjuster's recommendation stands as the settlement". A run
+that ended at the Validator (a loss ruled not covered) has no recommendation, so
+`approved` is refused on it here, in the backend, and not only by the page
+leaving the button out. `rejected` confirms the verdict, as on any other claim.
+
 **Unauthenticated in the prototype.** Production gates this on an Entra ID role;
 here it is open by design, flagged as a production gap to close.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
@@ -23,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.pipeline import get_settings
 from backend.app.audit import AuditEvent, AuditWriter
+from backend.app.audit.repository import AuditEntry, AuditRepository
 from backend.app.claims import ClaimRecord, ClaimsRepository
 from backend.app.runs import RunsRepository
 from backend.db.connection import open_connection
@@ -37,6 +44,22 @@ _STATUS_ON_APPROVAL = "settled"
 _STATUS_ON_REJECTION = "aborted"
 # Only a claim in this status may receive a human decision.
 _DECIDABLE_STATUS = "awaiting_human"
+# The audit rows a recommendation and an early end are read from.
+_STEP_SETTLEMENT = "settlement_estimate"
+_STEP_AWAITING = "pipeline_awaiting_human"
+_REASON_NOT_COVERED = "validator_not_covered"
+
+
+@dataclass(frozen=True)
+class _ClaimState:
+    """What the decision endpoint needs to know about a claim before writing."""
+
+    claim: ClaimRecord
+    latest_run: UUID | None
+    # True when the latest run recorded an Adjuster figure a reviewer can approve.
+    has_recommendation: bool
+    # True when the latest run ended at the Validator on a not-covered verdict.
+    ruled_not_covered: bool
 
 
 class HumanDecision(BaseModel):
@@ -67,7 +90,7 @@ async def submit_human_decision(
     state = await run_in_threadpool(_claim_state, settings, claim_id)
     if state is None:
         raise HTTPException(status_code=404, detail=f"claim not found: {claim_id}")
-    claim, latest_run = state
+    claim, latest_run = state.claim, state.latest_run
     # Idempotent: a claim already moved past awaiting_human (a prior decision, or a
     # run still in flight) cannot be decided again.
     if claim.status != _DECIDABLE_STATUS:
@@ -79,22 +102,53 @@ async def submit_human_decision(
         raise HTTPException(
             status_code=409, detail=f"claim {claim_id} has no run to decide on"
         )
+    # Approving is accepting a figure. With no figure on record there is nothing
+    # to accept, and settling the claim would pay an amount nobody recommended.
+    if decision.decision == "approved" and not state.has_recommendation:
+        raise HTTPException(status_code=409, detail=no_recommendation_detail(state))
     return await run_in_threadpool(
         _write_decision, settings, claim_id, latest_run, decision
     )
 
 
-def _claim_state(
-    settings: Settings, claim_id: UUID
-) -> tuple[ClaimRecord, UUID | None] | None:
-    """Return the claim and its most-recent run correlation_id, or None if absent."""
+def no_recommendation_detail(state: _ClaimState) -> str:
+    """The 409 sentence for `approved` on a run with no recommended settlement."""
+    base = f"claim {state.claim.claim_number} has no recommended settlement to approve"
+    if state.ruled_not_covered:
+        return f"{base}: the Validator ruled the loss not covered"
+    return base
+
+
+def _claim_state(settings: Settings, claim_id: UUID) -> _ClaimState | None:
+    """Return the claim and what its most recent run recorded, or None if absent."""
     with open_connection(settings) as conn:
         claim = ClaimsRepository.get(conn, claim_id)
         if claim is None:
             return None
         summaries = RunsRepository.list_runs_for_claim(conn, claim_id)
         latest = summaries[0].correlation_id if summaries else None
-        return claim, latest
+        rows = AuditRepository.list_entries(conn, latest) if latest is not None else []
+    return _ClaimState(
+        claim=claim,
+        latest_run=latest,
+        has_recommendation=_has_recommendation(rows),
+        ruled_not_covered=_ruled_not_covered(rows),
+    )
+
+
+def _has_recommendation(rows: list[AuditEntry]) -> bool:
+    """True when the run's Adjuster row carries an output (a figure on record)."""
+    return any(
+        row.step == _STEP_SETTLEMENT and row.payload.get("output") is not None for row in rows
+    )
+
+
+def _ruled_not_covered(rows: list[AuditEntry]) -> bool:
+    """True when the run's terminal row says it ended on a not-covered verdict."""
+    return any(
+        row.step == _STEP_AWAITING and row.payload.get("reason") == _REASON_NOT_COVERED
+        for row in rows
+    )
 
 
 def _write_decision(

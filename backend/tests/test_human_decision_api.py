@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import psycopg
@@ -43,16 +44,31 @@ def _insert_claim(conn: psycopg.Connection, status: str = "awaiting_human") -> U
     return claim_id
 
 
-def _seed_run(conn: psycopg.Connection, claim_id: UUID) -> UUID:
+def _seed_run(
+    conn: psycopg.Connection, claim_id: UUID, *, not_covered: bool = False
+) -> UUID:
+    """
+    Seed a run awaiting a person. By default it carries an Adjuster figure, as
+    every escalated run did before Prompt 37. With `not_covered` it is the
+    five-row shape: no Adjuster row, and the terminal row names the reason.
+    """
     cid = uuid4()
     now = datetime.now(UTC)
-    for step, payload in (
-        ("pipeline_started", {"claim_id": str(claim_id), "variant": "default"}),
-        ("pipeline_awaiting_human", {"status": "awaiting_human", "completed_at": now.isoformat()}),
-    ):
+    terminal: dict[str, object] = {"status": "awaiting_human", "completed_at": now.isoformat()}
+    rows: list[tuple[Literal["orchestrator", "adjuster"], str, dict[str, object]]] = [
+        ("orchestrator", "pipeline_started", {"claim_id": str(claim_id), "variant": "default"}),
+    ]
+    if not_covered:
+        terminal["reason"] = "validator_not_covered"
+    else:
+        rows.append(
+            ("adjuster", "settlement_estimate", {"output": {"recommended_settlement": "820000.00"}})
+        )
+    rows.append(("orchestrator", "pipeline_awaiting_human", terminal))
+    for agent, step, payload in rows:
         AuditWriter(conn).append(
             AuditEvent(
-                correlation_id=cid, claim_id=claim_id, agent="orchestrator",
+                correlation_id=cid, claim_id=claim_id, agent=agent,
                 step=step, payload=payload, created_at=now,
             )
         )
@@ -155,3 +171,81 @@ def test_decision_rejects_oversized_comment(
             json=_decision(comment="x" * 1001),
         )
     assert resp.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Prompt 37 — a run with no recommended settlement cannot be approved
+# --------------------------------------------------------------------------- #
+
+
+def _claim_number(conn: psycopg.Connection, claim_id: UUID) -> str:
+    with conn.cursor() as cur:
+        cur.execute("SELECT claim_number FROM claims WHERE claim_id = %s", (claim_id,))
+        row = cur.fetchone()
+    assert row is not None
+    number: str = row[0]
+    return number
+
+
+def test_approve_is_refused_on_a_run_ruled_not_covered(
+    clean_db: psycopg.Connection, db_settings: Settings
+) -> None:
+    claim_id = _insert_claim(clean_db)
+    cid = _seed_run(clean_db, claim_id, not_covered=True)
+    with TestClient(create_app(db_settings)) as client:
+        resp = client.post(f"/api/claims/{claim_id}/human-decision", json=_decision())
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        f"claim {_claim_number(clean_db, claim_id)} has no recommended settlement to "
+        "approve: the Validator ruled the loss not covered"
+    )
+    # Nothing was written and the claim is still with a person.
+    with clean_db.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM audit_log WHERE correlation_id = %s AND agent = 'human'",
+            (cid,),
+        )
+        assert cur.fetchone() == (0,)
+        cur.execute("SELECT status FROM claims WHERE claim_id = %s", (claim_id,))
+        assert cur.fetchone() == ("awaiting_human",)
+
+
+def test_reject_confirms_a_run_ruled_not_covered(
+    clean_db: psycopg.Connection, db_settings: Settings
+) -> None:
+    claim_id = _insert_claim(clean_db)
+    cid = _seed_run(clean_db, claim_id, not_covered=True)
+    with TestClient(create_app(db_settings)) as client:
+        resp = client.post(
+            f"/api/claims/{claim_id}/human-decision", json=_decision(decision="rejected")
+        )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "aborted"
+    assert resp.json()["human_decision"] == "rejected"
+    with clean_db.cursor() as cur:
+        cur.execute(
+            "SELECT step FROM audit_log WHERE correlation_id = %s AND agent = 'human'", (cid,)
+        )
+        assert cur.fetchall() == [("human_rejection",)]
+
+
+def test_approve_is_refused_on_any_run_with_no_figure(
+    clean_db: psycopg.Connection, db_settings: Settings
+) -> None:
+    """The guard is "no figure on record", not the one reason that produces it today."""
+    claim_id = _insert_claim(clean_db)
+    now = datetime.now(UTC)
+    cid = uuid4()
+    for step in ("pipeline_started", "pipeline_awaiting_human"):
+        AuditWriter(clean_db).append(
+            AuditEvent(
+                correlation_id=cid, claim_id=claim_id, agent="orchestrator",
+                step=step, payload={"completed_at": now.isoformat()}, created_at=now,
+            )
+        )
+    with TestClient(create_app(db_settings)) as client:
+        resp = client.post(f"/api/claims/{claim_id}/human-decision", json=_decision())
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        f"claim {_claim_number(clean_db, claim_id)} has no recommended settlement to approve"
+    )

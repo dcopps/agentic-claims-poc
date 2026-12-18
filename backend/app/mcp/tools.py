@@ -178,7 +178,9 @@ def _register_run_tools(server: MCPServer, deps: _Deps) -> None:
         """Why a run settled or escalated, composed from its audit rows only: the Validator's
         verdict and the passages it saw, the Adjuster's figure and range, the Guardrail's
         findings including model claims that code refused and why, the escalation rules that
-        fired, and the chain check. Every section names the audit row it came from."""
+        fired, and the chain check. Every section names the audit row it came from. A run may
+        have no figure: when the Validator rules the loss not covered the Adjuster and the
+        Guardrail are not run, settlement and guardrail are null, and agents_not_run says why."""
         call = ToolCall(
             "explain_decision", {"correlation_id": str(correlation_id)}, _run_target(correlation_id)
         )

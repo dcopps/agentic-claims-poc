@@ -4,7 +4,7 @@ Audit pipeline run {correlation_id} using the claims MCP server. Use only what t
 2. Call `explain_decision` with the correlation id. Report, in this order, citing the audit row id of each:
    - the outcome (settled, awaiting a person, or aborted) and the settlement figure if there is one;
    - the Validator's verdict, its confidence, and the policy passages it saw and cited;
-   - the Adjuster's recommended figure, the range it was held to, and its reasoning;
+   - the Adjuster's recommended figure, the range it was held to, and its reasoning, if a settlement was proposed; if the Adjuster or the Guardrail was not run, say so and give the reason from `agents_not_run`;
    - the Guardrail's result: the rule-engine findings, the model claims that were counted, and the model claims that were discarded, giving the model's quoted words beside the code's reason for refusing each;
    - the escalation rules that fired, or that none did;
    - any human decision recorded.

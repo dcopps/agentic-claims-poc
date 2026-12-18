@@ -28,6 +28,7 @@ from backend.app.audit.verify import ChainVerification
 from backend.app.claims import ClaimRecord
 from backend.app.escalation.models import FiredRule
 from backend.app.mcp.models import (
+    AgentNotRun,
     AgentRow,
     ChainBreak,
     ChainVerificationReport,
@@ -54,6 +55,13 @@ _TERMINAL_STATUS: dict[str, OutcomeStatus] = {
 }
 _AGENT_STEPS = ("doc_extract", "coverage_check", "settlement_estimate", "output_check")
 _HUMAN_STEPS = ("human_approval", "human_rejection")
+# The terminal row's `reason` on a run that ended at the Validator, and the
+# reason each later agent was not called, in the run page's words.
+_REASON_NOT_COVERED = "validator_not_covered"
+_NOT_RUN_AFTER_NOT_COVERED = (
+    ("adjuster", "the Validator ruled the loss not covered"),
+    ("guardrail", "there is no settlement reasoning to check"),
+)
 
 
 def compose_explanation(
@@ -81,6 +89,7 @@ def compose_explanation(
         settlement=_settlement(by_step.get("settlement_estimate")),
         guardrail=_guardrail(by_step.get("output_check")),
         escalation=_escalation(by_step.get("escalation_decision"), terminal),
+        agents_not_run=_agents_not_run(terminal),
         human_decision=_human_decision(by_step),
         models=[use for entry in entries if (use := _model_use(entry)) is not None],
         chain=chain_report(verification, run_rows=len(entries)),
@@ -275,6 +284,13 @@ def _escalation(
             source=_source(terminal),
         )
     return None
+
+
+def _agents_not_run(terminal: AuditEntry | None) -> list[AgentNotRun]:
+    """The agents a run did not call, read from the terminal row's `reason`."""
+    if terminal is None or terminal.payload.get("reason") != _REASON_NOT_COVERED:
+        return []
+    return [AgentNotRun(agent=agent, reason=reason) for agent, reason in _NOT_RUN_AFTER_NOT_COVERED]
 
 
 def _human_decision(by_step: dict[str, AuditEntry]) -> HumanDecisionExplanation | None:

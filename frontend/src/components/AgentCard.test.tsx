@@ -134,6 +134,29 @@ describe('AgentCard', () => {
     expect(await screen.findByText(/waiting for this agent/i)).toBeInTheDocument()
   })
 
+  // Prompt 37: an agent the run never reached has no record and never will.
+  it('says an agent that was not run has no record, not that it is still waiting', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <AgentCard
+        agent="adjuster"
+        label="Adjuster"
+        state={{
+          status: 'not_run',
+          summary:
+            'Not run: the Validator ruled the loss not covered, so no settlement was estimated',
+        }}
+        variant="default"
+      />,
+    )
+    expect(screen.getByText('∅')).toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    expect(
+      await screen.findByText('This agent was not run, so it has no record.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/waiting for this agent/i)).not.toBeInTheDocument()
+  })
+
   it('shows an audit-integrity error when no entry exists but the agent is done', async () => {
     const user = userEvent.setup()
     renderWithProviders(

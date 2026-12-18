@@ -7,9 +7,10 @@ Two layers:
     model is instructed to pick a settlement value *within* a range
     the Adjuster has already looked up in the market-data table.
   - `AdjusterResult` — the agent's full typed return, wrapping the
-    `AdjusterOutput` with the `MarketRange` used, the run metadata,
-    and a `model_validator` that re-asserts the within-range
-    invariant. Defence-in-depth: Phase 4 may construct
+    `AdjusterOutput` with the range it is held to (since Prompt 37
+    the *offered* range: the market range with its ceiling lowered to
+    the amount claimed), the run metadata, and a `model_validator`
+    that re-asserts the within-range invariant. Defence-in-depth: Phase 4 may construct
     `AdjusterResult` directly when replaying from the audit log;
     the cross-validator guarantees the invariant survives that path.
 

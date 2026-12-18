@@ -149,6 +149,7 @@ function Outcome({ claim, latest, rows, loading }: RowsProps & { loading: boolea
         correlationId={latest.correlation_id}
         rows={rows}
         loading={loading}
+        description={claim.narrative}
       />
     )
   }

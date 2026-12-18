@@ -10,8 +10,6 @@ defaults will fail loudly.
 
 from __future__ import annotations
 
-from decimal import Decimal
-
 import pytest
 
 from backend.settings import (
@@ -86,26 +84,28 @@ def test_langfuse_enabled_requires_both_keys() -> None:
     assert "secret_key set=False" in message
 
 
-def test_escalation_defaults_match_locked_rules() -> None:
-    e = EscalationSettings()
-    assert e.auto_approve_ceiling == Decimal("250000")
-    assert e.validator_confidence_floor == 0.65
-    assert e.adjuster_confidence_floor == 0.75
-    assert sorted(e.hard_rules) == sorted(
-        [
-            "guardrail_failed",
-            "claim_type_watchlist",
-            "claimant_watchlist",
-            "cross_jurisdictional",
-        ]
-    )
+def test_escalation_settings_hold_only_the_policy_path() -> None:
+    """policy.yaml is the only copy of the thresholds; settings just locate it."""
+    assert set(EscalationSettings.model_fields) == {"policy_path"}
+    assert EscalationSettings().policy_path.name == "policy.yaml"
 
 
-def test_escalation_floors_clamp_to_unit_interval() -> None:
-    with pytest.raises(ValueError):
-        EscalationSettings(validator_confidence_floor=1.5)
-    with pytest.raises(ValueError):
-        EscalationSettings(adjuster_confidence_floor=-0.1)
+@pytest.mark.parametrize(
+    "removed_key",
+    [
+        "auto_approve_ceiling",
+        "validator_confidence_floor",
+        "adjuster_confidence_floor",
+        "hard_rules",
+    ],
+)
+def test_removed_threshold_keys_are_refused_by_name(removed_key: str) -> None:
+    """A settings file that still sets a removed copy fails loudly, naming the key."""
+    with pytest.raises(ValueError) as excinfo:
+        EscalationSettings(**{removed_key: "0.5"})  # type: ignore[arg-type]
+    message = str(excinfo.value)
+    assert removed_key in message
+    assert "Extra inputs are not permitted" in message
 
 
 def test_extra_keys_rejected_at_top_level(monkeypatch: pytest.MonkeyPatch) -> None:

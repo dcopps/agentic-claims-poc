@@ -1,15 +1,23 @@
 # Escalation policy — the single source of truth for escalation rules.
 #
-# The engine in `policy.py` loads this file once at startup and evaluates it
-# against a `PipelineState` after the Guardrail returns. OR semantics: any
-# single rule firing escalates the claim to a human. Every rule that fires is
-# captured, not just the first.
+# The engine in `policy.py` loads this file once at startup. It evaluates the
+# rules twice in a run: straight after the Validator (the rules whose inputs
+# exist by then) and after the Guardrail (every rule). OR semantics: any single
+# rule firing escalates the claim to a human. Every rule that fires is captured,
+# not just the first.
 #
-# These values mirror the locked decisions in CLAUDE.md. They are authoritative
-# here; the numeric fields on `EscalationSettings` (settings.py) are superseded
-# by this file for rule evaluation and retained only for interface stability.
+# These values mirror the locked decisions in CLAUDE.md and are authoritative:
+# this file is the only copy of the thresholds the backend holds.
+#
+# `version` is written into every `escalation_decision` audit row as
+# `policy_version`, so a reader of the trail knows which rule set judged a run.
+# Raise it whenever a rule, a threshold or a list below changes, and change the
+# version the loader accepts (`PolicyDocument.version` in policy.py) with it.
+#   1 — Phase 4 (rows written without `policy_version` were judged by this one).
+#   2 — Prompt 37: `validator_not_covered` added; adjuster confidence floor
+#       0.75 -> 0.70, recalibrated against the Adjuster's Prompt 36 instructions.
 
-version: 1
+version: 2
 
 # Named lists the hard-rule detectors consult. Matched case-insensitively after
 # a normalising strip (lower-cased, surrounding whitespace removed). Empty for
@@ -29,10 +37,19 @@ cross_jurisdictional_markers:
   - "multi-jurisdiction"
   - "cross-border"
 
-# Always-escalate rules. `name` must be one of the four recognised hard-rule
-# names (an unknown name fails at load). `description` is human-readable copy
-# surfaced in the decision and the UI.
+# Always-escalate rules. `name` must be one of the recognised hard-rule names
+# (an unknown name fails at load). `description` is human-readable copy surfaced
+# in the decision and the UI.
+#
+# `when` (optional) says at which evaluation a rule that fires ends the run:
+#   after_guardrail (the default) — the run has finished; the rule sends the
+#       finished claim to a person.
+#   after_validator — the run stops at the Validator: the Adjuster and the
+#       Guardrail are not run, because there is nothing for them to do.
 hard_rules:
+  - name: validator_not_covered
+    when: after_validator
+    description: "The Validator ruled the loss not covered"
   - name: guardrail_failed
     description: "Guardrail output check did not pass"
   - name: claim_type_watchlist
@@ -59,5 +76,5 @@ threshold_rules:
   - name: adjuster_confidence_floor
     field: adjuster_confidence
     comparator: "<"
-    value: "0.75"
-    description: "adjuster confidence < 0.75"
+    value: "0.70"
+    description: "adjuster confidence < 0.70"

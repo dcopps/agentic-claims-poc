@@ -106,10 +106,11 @@ export const guideCopy = {
       body: [
         'The Adjuster’s figure and the Guardrail’s findings are tested against the escalation ' +
           'policy, a configuration file kept apart from the program code. A settlement over ' +
-          '$250,000, low confidence from the Validator or Adjuster, or a Guardrail failure sends ' +
-          'the claim to a person. Otherwise it settles. Three further rules in the same file, for ' +
-          'a claimant or claim type on a watchlist and for a claim that spans more than one ' +
-          'jurisdiction, also send a claim to a person; the watchlists are empty here.',
+          '$250,000, a verdict of not covered, low confidence from the Validator or Adjuster, or ' +
+          'a Guardrail failure sends the claim to a person. Otherwise it settles. Three further ' +
+          'rules in the same file, for a claimant or claim type on a watchlist and for a claim ' +
+          'that spans more than one jurisdiction, also send a claim to a person; the watchlists ' +
+          'are empty here. No settlement is ever above the amount claimed.',
       ],
     },
     {

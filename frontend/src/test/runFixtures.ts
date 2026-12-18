@@ -265,6 +265,99 @@ export function guardrailThrewRows(): AuditEntry[] {
   ])
 }
 
+// --- Prompt 37: a run ruled not covered, and a figure held ------------------------
+
+export const NOT_COVERED_RULE_FIRED = {
+  name: 'validator_not_covered',
+  rule_type: 'hard',
+  description: 'The Validator ruled the loss not covered',
+  observed_value: null,
+}
+
+export const NOT_COVERED_REASONING =
+  'The loss was caused by flood, which the Exclusions passage excludes by name.'
+
+/** Ruled not covered: five rows, the run ends after the Validator, awaiting a person. */
+export function notCoveredRows(): AuditEntry[] {
+  const coverage = coverageCheck(false, 0.92)
+  const verdict = coverage.payload.verdict as Record<string, unknown>
+  return build([
+    started,
+    docExtract,
+    {
+      ...coverage,
+      payload: { ...coverage.payload, verdict: { ...verdict, reasoning: NOT_COVERED_REASONING } },
+    },
+    {
+      agent: 'orchestrator',
+      step: 'escalation_decision',
+      payload: {
+        escalate: true,
+        fired_rules: [NOT_COVERED_RULE_FIRED],
+        reasoning: 'rules',
+        policy_version: 2,
+        evaluated: 'after_validator',
+      },
+      afterMs: STEP_MS.escalation_decision,
+    },
+    {
+      agent: 'orchestrator',
+      step: 'pipeline_awaiting_human',
+      payload: {
+        status: 'awaiting_human',
+        escalate: true,
+        fired_rule_names: ['validator_not_covered'],
+        settlement: null,
+        reason: 'validator_not_covered',
+      },
+      afterMs: STEP_MS.terminal,
+    },
+  ])
+}
+
+/** The Adjuster row of a settled run, with the `claimed_cap` block and market range given. */
+export function cappedRows(
+  settlement: string,
+  cap: Record<string, unknown>,
+  marketFloor = '50000.00',
+): AuditEntry[] {
+  return settledRows().map((row) =>
+    row.step === 'settlement_estimate'
+      ? {
+          ...row,
+          payload: {
+            ...row.payload,
+            output: {
+              recommended_settlement: settlement,
+              confidence: 0.8,
+              reasoning: 'Within range.',
+            },
+            market_data: { floor: marketFloor, ceiling: '250000.00' },
+            claimed_cap: cap,
+          },
+        }
+      : row,
+  )
+}
+
+/** The model answered $104,000 on a $90,000 claim; the settlement was held at $90,000. */
+export const HELD_CAP = {
+  amount_claimed: '90000.00',
+  offered_floor: '50000.00',
+  offered_ceiling: '90000.00',
+  model_figure: '104000.00',
+  held: true,
+}
+
+/** A $110,000 claim in a band whose floor is $120,000: the range offered was one figure. */
+export const SINGLE_FIGURE_CAP = {
+  amount_claimed: '110000.00',
+  offered_floor: '110000.00',
+  offered_ceiling: '110000.00',
+  model_figure: '110000.00',
+  held: false,
+}
+
 // --- Prompt 30: the claim page ---------------------------------------------------
 
 function summary(

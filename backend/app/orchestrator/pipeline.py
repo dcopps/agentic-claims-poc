@@ -1,8 +1,8 @@
 """
 Pipeline orchestrator — runs the four agents as one composed flow.
 
-`run(...)` reads as a sequence of named helper calls — extract, validate, adjust,
-guard, decide, finalise — each delegating to one collaborator and emitting the
+`run(...)` reads as a sequence of named helper calls — extract, validate, (stop
+early?), adjust, guard, decide, finalise — each delegating to one collaborator and emitting the
 right progress event and audit entry. The orchestrator owns three things the
 individual agents do not:
 
@@ -15,9 +15,13 @@ individual agents do not:
      Guardrail's entire contract is fail-closed: a broken safety check must
      never auto-approve. Agent exceptions are never silently converted to
      escalation; only a Guardrail *throw* maps that way, by design.
-  3. **The escalation decision.** After the Guardrail returns, the assembled
-     `PipelineState` goes to the `EscalationPolicy`, whose typed decision drives
-     the terminal status (`settled` vs `awaiting_human`).
+  3. **The escalation decision.** The `EscalationPolicy` is asked twice. Straight
+     after the Validator it is asked about the rules it can already decide; if
+     one of them ends the run there (a loss ruled not covered), the Adjuster and
+     the Guardrail are never called and the claim goes to a person. Otherwise,
+     after the Guardrail returns, the assembled `PipelineState` goes to the
+     policy, whose typed decision drives the terminal status (`settled` vs
+     `awaiting_human`). Exactly one `escalation_decision` row is written per run.
 
 The orchestrator is plain and synchronous. It emits progress through an injected
 `emit` callback (default no-op); all asyncio lives at the API edge. Collaborators
@@ -53,7 +57,12 @@ from backend.app.agents.validator_models import (
 )
 from backend.app.audit import AuditEvent, AuditWriter
 from backend.app.claims.repository import ClaimsRepository
-from backend.app.escalation import EscalationDecision, EscalationPolicy, PipelineState
+from backend.app.escalation import (
+    EarlyEvaluation,
+    EscalationDecision,
+    EscalationPolicy,
+    PipelineState,
+)
 from backend.app.escalation.models import FiredRule
 from backend.app.llm import get_provider
 from backend.app.llm.provider import LLMProviderError
@@ -100,6 +109,11 @@ _STATUS_ESTIMATED = "estimated"
 _STATUS_GUARDRAIL_CHECKED = "guardrail_checked"
 _STATUS_SETTLED = "settled"
 _STATUS_AWAITING_HUMAN = "awaiting_human"
+
+# Recorded in `escalation_decision` as `evaluated`: at which of the engine's two
+# evaluations the decision on record was made.
+_EVALUATED_AFTER_VALIDATOR = "after_validator"
+_EVALUATED_AFTER_GUARDRAIL = "after_guardrail"
 
 # A sink for claim-status updates: (claim_id, status) -> None. Injected so the
 # "status write failure does not abort the pipeline" behaviour is testable, and so
@@ -269,6 +283,13 @@ class PipelineOrchestrator:
             validated = self._validate(claim_id, cid, sink)
             collected.validator = validated.verdict
             collected.chunks = validated.retrieved_chunks
+            # A rule that ends the run here (a loss ruled not covered) is acted on
+            # before the Adjuster is asked for a figure nobody is owed.
+            early = self._policy.evaluate_after_validator(
+                collected.doc_parser, validated.verdict
+            )
+            if early.ends_run:
+                return self._finalise_early(claim_id, cid, collected, early, sink)
             adjusted = self._adjust(claim_id, cid, collected.doc_parser, validated.verdict, sink)
             collected.adjuster = adjusted.output
             guarded = self._guard(claim_id, cid, adjusted, validated.retrieved_chunks, sink)
@@ -277,8 +298,8 @@ class PipelineOrchestrator:
             return self._finalise_guardrail_throw(claim_id, cid, collected, exc, sink)
         except _AgentFailure as exc:
             return self._finalise_abort(claim_id, cid, collected, exc, sink)
-        state = self._assemble_state(claim_id, cid, collected)
-        decision = self._decide_escalation(state, claim_id, cid, sink)
+        decision = self._policy.evaluate(self._assemble_state(claim_id, cid, collected))
+        self._record_decision(decision, _EVALUATED_AFTER_GUARDRAIL, claim_id, cid, sink)
         return self._finalise(claim_id, cid, collected, decision, sink)
 
     # ------------------------------------------------------------------ #
@@ -349,10 +370,15 @@ class PipelineOrchestrator:
         self._update_status(claim_id, _STATUS_GUARDRAIL_CHECKED)
         return result
 
-    def _decide_escalation(
-        self, state: PipelineState, claim_id: UUID, cid: UUID, sink: EventEmitter
-    ) -> EscalationDecision:
-        decision = self._policy.evaluate(state)
+    def _record_decision(
+        self,
+        decision: EscalationDecision,
+        evaluated: str,
+        claim_id: UUID,
+        cid: UUID,
+        sink: EventEmitter,
+    ) -> None:
+        """Emit and audit the one escalation decision of a run."""
         sink(
             EscalationDecisionEvent(
                 correlation_id=cid,
@@ -369,13 +395,39 @@ class PipelineOrchestrator:
                 "escalate": decision.escalate,
                 "fired_rules": [r.model_dump(mode="json") for r in decision.fired_rules],
                 "reasoning": decision.reasoning,
+                # Which rule set judged the run, and at which of the two
+                # evaluations — so the row explains itself without the code.
+                "policy_version": self._policy.version,
+                "evaluated": evaluated,
             },
         )
-        return decision
 
     # ------------------------------------------------------------------ #
     # Terminal handling
     # ------------------------------------------------------------------ #
+
+    def _finalise_early(
+        self,
+        claim_id: UUID,
+        cid: UUID,
+        collected: _Collected,
+        early: EarlyEvaluation,
+        sink: EventEmitter,
+    ) -> PipelineResult:
+        """
+        End a run at the Validator: record the decision and send it to a person.
+
+        The Adjuster and the Guardrail are not called and write no row; nothing
+        is emitted for them. The ending rule's name is recorded as the `reason`,
+        the key the Guardrail's fail-closed path already uses, so a reader can
+        tell this five-row run from a seven-row one without counting rows.
+        """
+        self._record_decision(
+            early.decision, _EVALUATED_AFTER_VALIDATOR, claim_id, cid, sink
+        )
+        return self._finalise(
+            claim_id, cid, collected, early.decision, sink, reason=early.ending_rule
+        )
 
     def _finalise(
         self,
@@ -384,7 +436,13 @@ class PipelineOrchestrator:
         collected: _Collected,
         decision: EscalationDecision,
         sink: EventEmitter,
+        *,
+        reason: str | None = None,
     ) -> PipelineResult:
+        # `reason` is set only when the run ended early; it is added to the audit
+        # row and the completion event, and absent from both otherwise, so an
+        # ordinary run's payloads are unchanged.
+        extra = {"reason": reason} if reason is not None else {}
         status: PipelineStatus = "awaiting_human" if decision.escalate else "settled"
         completed_at = _now()
         step = _STEP_AWAITING if decision.escalate else _STEP_SETTLED
@@ -404,6 +462,7 @@ class PipelineOrchestrator:
                 "escalate": decision.escalate,
                 "fired_rule_names": names,
                 "settlement": settlement,
+                **extra,
                 "completed_at": completed_at.isoformat(),
             },
         )
@@ -412,7 +471,7 @@ class PipelineOrchestrator:
                 correlation_id=cid,
                 timestamp=completed_at,
                 status=status,
-                summary={"escalate": decision.escalate, "fired_rules": names},
+                summary={"escalate": decision.escalate, "fired_rules": names, **extra},
             )
         )
         return self._result(status, claim_id, cid, collected, decision, completed_at)

@@ -104,9 +104,13 @@ describe('run copy: the rule lines', () => {
     expect(
       ruleLine(rule('validator_confidence_floor', 'validator confidence < 0.65', '0.58')),
     ).toBe('Validator confidence below the 65% floor (58% confident)')
-    expect(ruleLine(rule('adjuster_confidence_floor', 'adjuster confidence < 0.75', '0.7'))).toBe(
-      'Adjuster confidence below the 75% floor (70% confident)',
+    expect(ruleLine(rule('adjuster_confidence_floor', 'adjuster confidence < 0.70', '0.68'))).toBe(
+      'Adjuster confidence below the 70% floor (68% confident)',
     )
+    // Prompt 37: the rule that ends a run after the Validator, in its own words.
+    expect(
+      ruleLine({ ...rule('validator_not_covered', 'anything the file says'), rule_type: 'hard' }),
+    ).toBe('The Validator ruled the loss not covered')
     expect(ruleLine(rule('guardrail_failed', 'Guardrail output check did not pass'))).toBe(
       'Guardrail check did not pass',
     )
@@ -145,5 +149,29 @@ describe('run copy: the rule lines', () => {
       if (value && current) fromFile[current] = value[1]
     }
     expect(fromFile).toEqual(RULE_THRESHOLDS)
+  })
+})
+
+// Prompt 37: a run ruled not covered, and a figure held at the amount claimed.
+describe('run copy: Prompt 37', () => {
+  it('says why each of the two later agents was not run, and what an opened card holds', () => {
+    expect(runCopy.notRunNotCovered.adjuster).toBe(
+      'Not run: the Validator ruled the loss not covered, so no settlement was estimated',
+    )
+    expect(runCopy.notRunNotCovered.guardrail).toBe(
+      'Not run: there is no settlement reasoning to check',
+    )
+    expect(Object.keys(runCopy.notRunNotCovered)).toEqual(['adjuster', 'guardrail'])
+    expect(runCopy.recordNotRun).toBe('This agent was not run, so it has no record.')
+  })
+
+  it('words the held figure and the single-figure range', () => {
+    expect(runCopy.figureHeld('104000.00')).toBe(
+      'The Adjuster’s own figure, $104,000, was above the amount claimed and was held at it.',
+    )
+    expect(runCopy.singleFigureRange).toBe(
+      'The amount claimed is below the usual range for a loss of this kind, so the range ' +
+        'offered was that single figure.',
+    )
   })
 })

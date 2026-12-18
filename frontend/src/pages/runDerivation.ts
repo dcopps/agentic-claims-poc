@@ -10,7 +10,7 @@
 import type { AuditEntry, FiredRule, PipelineEvent, PipelineResult } from '../api/types'
 import type { CardState } from '../components/AgentCard'
 import { readableFallback, runStatusLabel } from '../copy/labels'
-import { failureReason, runCopy } from '../copy/run'
+import { failureReason, NOT_COVERED_RULE, runCopy } from '../copy/run'
 
 // The four agents in pipeline order, with their SSE name, display label, and the
 // audit step their row lands under.
@@ -48,9 +48,39 @@ export function deriveCards(
   events: PipelineEvent[],
 ): Record<string, CardState> {
   const abort = deriveAbort(rows, events)
-  const threw = guardrailThrew(rows, events)
+  const ended: RunEnd = {
+    abort,
+    threw: guardrailThrew(rows, events),
+    notCovered: endedNotCovered(rows, events),
+  }
   return Object.fromEntries(
-    AGENTS.map((agent, index) => [agent.key, deriveCard(agent, index, rows, events, abort, threw)]),
+    AGENTS.map((agent, index) => [agent.key, deriveCard(agent, index, rows, events, ended)]),
+  )
+}
+
+// The three ways a run can end that change what a card without a row means.
+interface RunEnd {
+  abort: AbortInfo | null
+  threw: { message: string } | null
+  notCovered: boolean
+}
+
+// Whether the rule `validator_not_covered` ended the run after the Validator
+// (Prompt 37). Three witnesses, any one enough: the awaiting row's reason, the
+// decision's fired rules (row, or the live event that precedes it), and the
+// live completion's summary. A run read from its rows and one watched live
+// therefore agree from the first moment either says so.
+export function endedNotCovered(rows: AuditEntry[], events: PipelineEvent[]): boolean {
+  const awaiting = rows.some(
+    (r) => r.step === 'pipeline_awaiting_human' && r.payload.reason === NOT_COVERED_RULE,
+  )
+  const completed = events.some(
+    (e) => e.event_type === 'pipeline_completed' && e.summary?.reason === NOT_COVERED_RULE,
+  )
+  return (
+    awaiting ||
+    completed ||
+    deriveFiredRules(rows, events).some((rule) => rule.name === NOT_COVERED_RULE)
   )
 }
 
@@ -153,8 +183,7 @@ function deriveCard(
   index: number,
   rows: AuditEntry[],
   events: PipelineEvent[],
-  abort: AbortInfo | null,
-  threw: { message: string } | null,
+  { abort, threw, notCovered }: RunEnd,
 ): CardState {
   if (abort) {
     const failingIndex = AGENTS.findIndex((a) => a.key === abort.failingAgent)
@@ -168,7 +197,18 @@ function deriveCard(
   }
   const rowIndex = rows.findIndex((r) => r.step === agent.step)
   if (rowIndex >= 0) return cardFromRow(agent, rows, rowIndex, events)
+  if (notCovered && neverAsked(agent, events)) {
+    return { status: 'not_run', summary: runCopy.notRunNotCovered[agent.key] }
+  }
   return cardFromEvents(agent, events)
+}
+
+// An agent the not-covered rule left out: it has a sentence for that case (the
+// Adjuster and the Guardrail only) and the stream never mentioned it. The
+// second condition keeps the card truthful if the rule ever fired at the end
+// of a full run, where both agents did work.
+function neverAsked(agent: Agent, events: PipelineEvent[]): boolean {
+  return agent.key in runCopy.notRunNotCovered && !events.some((e) => e.agent === agent.key)
 }
 
 function failedCard(agent: Agent, abort: AbortInfo): CardState {
@@ -231,19 +271,43 @@ export function describeRow(
       }
     }
     case 'adjuster':
-      return {
-        status: 'done',
-        summary: runCopy.adjuster(
-          str(output.recommended_settlement),
-          num(output.confidence),
-          payload.demo_fixture === true,
-        ),
-      }
+      return { status: 'done', summary: adjusterSentence(payload, output) }
     case 'guardrail':
       return describeGuardrailRow(payload, output)
     default:
       return { status: 'done', summary: runStatusLabel('done') }
   }
+}
+
+// The Adjuster's sentence, then what the row's `claimed_cap` block adds (Prompt
+// 37): that code held the model's figure at the amount claimed, and that the
+// range offered was one figure because the amount claimed sits below the
+// market range's floor. Rows written before the block existed add nothing.
+function adjusterSentence(payload: Payload, output: Payload): string {
+  const base = runCopy.adjuster(
+    str(output.recommended_settlement),
+    num(output.confidence),
+    payload.demo_fixture === true,
+  )
+  const cap = obj(payload.claimed_cap)
+  const notes: string[] = []
+  if (cap.held === true && str(cap.model_figure) !== '') {
+    notes.push(runCopy.figureHeld(str(cap.model_figure)))
+  }
+  if (offeredSingleFigure(cap, obj(payload.market_data))) notes.push(runCopy.singleFigureRange)
+  return notes.length === 0 ? base : `${base}. ${notes.join(' ')}`
+}
+
+// One figure was offered, and for the reason the sentence gives: the amount
+// claimed is under the market table's own floor. An offered range that merely
+// happens to be one figure wide (a claim exactly at the floor) says nothing.
+function offeredSingleFigure(cap: Payload, market: Payload): boolean {
+  const floor = decimal(cap.offered_floor)
+  const ceiling = decimal(cap.offered_ceiling)
+  const claimed = decimal(cap.amount_claimed)
+  const marketFloor = decimal(market.floor)
+  if ([floor, ceiling, claimed, marketFloor].some(Number.isNaN)) return false
+  return floor === ceiling && claimed < marketFloor
 }
 
 // A failed verdict is the Guardrail doing its job, so it is marked ⚠ (escalated),
@@ -310,6 +374,11 @@ function obj(value: unknown): Payload {
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+// A decimal the backend wrote as a string ("90000.00"); NaN when absent.
+function decimal(value: unknown): number {
+  return typeof value === 'string' && value !== '' ? Number(value) : Number.NaN
 }
 
 function num(value: unknown): number | undefined {

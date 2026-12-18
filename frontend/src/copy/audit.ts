@@ -75,6 +75,11 @@ export const auditCopy = {
   // --- the sentences the run page has none for
   started: (variant: string) => `Run started: ${variantLabel(variant)}`,
   noRuleFired: 'No rule fired; the claim settles',
+  // The terminal row of a run the not-covered rule ended (Prompt 37): five
+  // records, not seven, and the row says where the other two went.
+  awaitingNotCovered:
+    'Awaiting human review: the Validator ruled the loss not covered; the Adjuster and the ' +
+    'Guardrail were not run',
   sentToPerson: (ruleLines: string[]) => `Sent to a person: ${ruleLines.join('; ')}`,
   decided: (decisionWord: string, decidedBy: string) => `${decisionWord} by ${decidedBy}`,
   who: { orchestrator: 'Orchestrator', human: 'A person' } as Record<string, string>,

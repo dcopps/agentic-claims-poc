@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.agents._shared import ProbeMetadata
-from backend.app.agents.adjuster import Adjuster
+from backend.app.agents.adjuster import Adjuster, VerdictNotCovered
 from backend.app.agents.adjuster_models import AdjusterOutput
 from backend.app.agents.doc_parser import DocParser
 from backend.app.agents.doc_parser_models import DocParserOutput
@@ -199,6 +199,11 @@ def test_adjuster(
     with limiter.reserve(caller, "agents.test.adjuster") as reservation:
         cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
         agent = Adjuster.with_defaults(cfg, provider=_provider(settings, cfg, "adjuster"))
+        # A not-covered verdict is refused before any model call. Raised inside
+        # the reservation and before it is confirmed, so the refused request
+        # gives its action back, like a 404.
+        if not body.validator_verdict.covered:
+            raise HTTPException(status_code=409, detail=str(VerdictNotCovered()))
         reservation.confirm()
         output, meta = agent.estimate(body.doc_parser_output, body.validator_verdict)
     return AdjusterTestResult(output=output, meta=_meta(meta))
