@@ -102,6 +102,12 @@ Found on 18 December 2026 while checking why an honest water-damage claim laid o
 
 Limits: three calls a cell in the crossed comparison; the two sets differ in order as well as in one passage, so which of the two tips the model is not known. From Prompt 37 such a claim goes to a person with the Validator's reasoning in front of them, not to an abort. To do, with its own plan: decide whether the fix belongs in the search (text that carries no meaning, such as heading rows, kept out of the query; or more than three passages retrieved), in the Validator's instructions (how the *mechanical breakdown* exclusion sits beside *Water damage from plumbing systems*), or in the policy excerpt's wording; and add the pair of descriptions to the tests. Same family as *Retrieval misses Named Perils Covered for a theft narrative*.
 
+### Nothing checks whether the amount claimed fits the damage described — to be considered with *detect, halt and refer*
+
+Recorded on Dermot's instruction, 18 December 2026. From Prompt 37 no recommendation exceeds the amount claimed, and the range offered to the Adjuster is capped at it. That rule takes the amount claimed as given: it is the claimant's own number, and nothing in the system compares it with the loss the description sets out. A claim that describes minor damage and states a large amount is valued inside a range whose upper end is that amount, and only the Adjuster's own judgement stands between the description and the figure. The gap is left by design in Prompt 37, which says so in its plan.
+
+Not built and not planned. **To be considered with *detect, halt and refer*:** whether a wide difference between the amount claimed and what the description supports should send the claim to a person, what would measure that difference without a model deciding the rule, and how it sits with the settlement ceiling, which already sends every recommendation above $250,000 to a person.
+
 ---
 
 ## Recorded 17 December 2026 with Prompt 36 (not built)
