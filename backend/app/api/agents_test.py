@@ -198,12 +198,13 @@ def test_adjuster(
 ) -> AdjusterTestResult:
     with limiter.reserve(caller, "agents.test.adjuster") as reservation:
         cfg = _variant_settings(settings, registry, variant)  # raises 404 on bad variant
-        agent = Adjuster.with_defaults(cfg, provider=_provider(settings, cfg, "adjuster"))
-        # A not-covered verdict is refused before any model call. Raised inside
+        # A not-covered verdict is refused before a provider is built or any
+        # model call made, so the refusal needs no provider key. Raised inside
         # the reservation and before it is confirmed, so the refused request
         # gives its action back, like a 404.
         if not body.validator_verdict.covered:
             raise HTTPException(status_code=409, detail=str(VerdictNotCovered()))
+        agent = Adjuster.with_defaults(cfg, provider=_provider(settings, cfg, "adjuster"))
         reservation.confirm()
         output, meta = agent.estimate(body.doc_parser_output, body.validator_verdict)
     return AdjusterTestResult(output=output, meta=_meta(meta))

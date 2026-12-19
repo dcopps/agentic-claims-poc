@@ -456,8 +456,11 @@ def test_refusal_is_a_value_error_so_agent_error_handling_still_catches_it() -> 
 
 
 def test_adjuster_test_endpoint_answers_409_on_a_not_covered_verdict(
-    clean_db: psycopg.Connection, db_settings: Settings
+    clean_db: psycopg.Connection, db_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The refusal comes before a provider is built: with no key in the
+    # environment (as in CI) the answer is still the 409, not a failure.
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     body = {
         "doc_parser_output": _parsed("85000.00").model_dump(mode="json"),
         "validator_verdict": _not_covered_verdict().model_dump(mode="json"),
