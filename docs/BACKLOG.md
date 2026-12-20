@@ -108,6 +108,12 @@ Recorded on Dermot's instruction, 18 December 2026. From Prompt 37 no recommenda
 
 Not built and not planned. **To be considered with *detect, halt and refer*:** whether a wide difference between the amount claimed and what the description supports should send the claim to a person, what would measure that difference without a model deciding the rule, and how it sits with the settlement ceiling, which already sends every recommendation above $250,000 to a person.
 
+### The site shows its version number nowhere
+
+Recorded on Dermot's instruction, 20 December 2026, during the verification of release `0.11.0`. A visitor cannot tell which release is live: the version is reported only by the backend's `/health`, which no page reads. **Proposed, not built:** the page footer shows the backend's version, read from `/health`, on every page.
+
+To settle in its plan: what the footer shows while the backend is waking or cannot be reached (the request must not hold up the page or raise the waking notice on its own); and whether the frontend's own build is shown beside it, since the two deploy separately and can differ for a few minutes after a push. No backend change is needed: `/health` already returns `{"status", "version"}`.
+
 ---
 
 ## Recorded 17 December 2026 with Prompt 36 (not built)
