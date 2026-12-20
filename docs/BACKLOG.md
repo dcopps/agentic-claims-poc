@@ -114,6 +114,14 @@ Recorded on Dermot's instruction, 20 December 2026, during the verification of r
 
 To settle in its plan: what the footer shows while the backend is waking or cannot be reached (the request must not hold up the page or raise the waking notice on its own); and whether the frontend's own build is shown beside it, since the two deploy separately and can differ for a few minutes after a push. No backend change is needed: `/health` already returns `{"status", "version"}`.
 
+### Three wording points from the review of a not-covered claim (verification of `0.11.0`, 20 December 2026)
+
+Recorded on Dermot's instruction after he confirmed a not-covered verdict on the Azure frontend (run `25423759`). None is built.
+
+- **The review panel shows passages cut off with the raw text "(truncated, full length=N)".** *Retrieved policy passages* lists each passage from the audit row's retrieval block, where the text is shortened for the record by `_shared.py` with that suffix. A reviewer deciding whether the Validator read the policy rightly should see the whole passage, or a plain link to it. The Policy page already holds every passage in full, and the panel already links each section to it, so the options are: show the full text from `GET /api/policy` by chunk id, or replace the cut-off text and its suffix with a sentence and the link. The audit row itself need not change.
+- **The Validator's reasoning says "chunk" to a reviewer.** Its reasoning is shown on the review panel and the run page, and reads, for example, "the retrieved Exclusions chunk". The word comes from its instructions (`prompts/system/validator.md` and the two Validator user templates use it throughout). The instructions should say "passage", the word every page uses. A change to a prompt file: the replay set and the three scenarios are run again before it ships, and field names such as `cited_chunks` and `chunk_id` are a contract and stay.
+- **After *Confirm: not covered* the Decision card and the run line say "Rejected".** The decision is stored as a rejection (Prompt 37, D2), and the claim's status reads *Rejected*, which is right as a status. But "Rejected by … " on the Decision card and "Rejected after human review" on the run line describe a person overruling something, when the person agreed with the Validator. Consider "Confirmed not covered by …" for a rejection on a run that ended on `validator_not_covered`: a wording change read from the run's own rows, with no change to what is stored. To settle: whether the run page's badge and the Audit page's sentence follow.
+
 ---
 
 ## Recorded 17 December 2026 with Prompt 36 (not built)
