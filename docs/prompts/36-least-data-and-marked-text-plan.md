@@ -2,7 +2,7 @@
 
 # Prompt 36 — Each agent gets only what its task needs, and claimant text is marked as data: plan
 
-**Status:** approved by Dermot on 17 December 2026: D1 to D18 as recommended. He added one verification step, 5b, which is marked as his addition in section 10, and one backlog entry (the Agents page's Adjuster form still offers fields the Adjuster is no longer shown). The code is built on `main` and measured before it is pushed (D15); the push of the code waits for his go-ahead after he has read the comparison. The plan below is otherwise as it was approved.
+**Status:** approved by Dermot on 17 December 2026: D1 to D18 as recommended. He added one verification step, 5b, which is marked as his addition in section 10, and one backlog entry (the Agents page's Adjuster form still offers fields the Adjuster is no longer shown). The code is built on `main` and measured before it is pushed (D15); the push of the code waits for his go-ahead after he has read the comparison. The plan below is otherwise as it was approved. **Outcome:** built 17 December 2026 and not released alone; released inside `0.11.0` with Prompt 37 on 19 December and verified 20 December, with this plan's section 10 replaced by Prompt 37's; see the report, `36-least-data-and-marked-text-report.md`, and register R-31.
 
 **Written:** 17 December 2026.
 

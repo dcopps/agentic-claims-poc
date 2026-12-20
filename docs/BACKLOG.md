@@ -16,7 +16,9 @@ Ordered by priority: pending verifications first, then unscheduled findings, the
 
 None was caused by Phase 8.6 or 8.6.1, and none affects the three scripted scenarios. The first two are demo-visible.
 
-### Pipeline has no path for Validator `covered = false`
+### Pipeline has no path for Validator `covered = false` — done by Prompt 37 (`0.11.0`, 19 December 2026)
+
+**Done.** A claim the Validator rules not covered now ends *awaiting human review* on the hard rule `validator_not_covered`, with five audit rows; the Adjuster and the Guardrail do not run, and `AdjusterOutput` was not relaxed. The status naming below was left as it is, with reasons in the plan (`37-two-rules-in-code-plan.md` §1a). The text below is the finding as recorded.
 
 **The orchestrator should short-circuit to human review with a coverage-not-established reason instead of running the Adjuster.**
 
@@ -52,7 +54,7 @@ Both Background Claimant 03 runs retrieved *Exclusions*, *Business Interruption*
 
 Both seen by Dermot on the Azure frontend while verifying Prompt 31; recorded here at his request, not built.
 
-- **The Adjuster can recommend more than the claimant asked for.** On run `2bd08a61` (the fresh Northwood claim `CLM-2026-5855FB8E`, reported amount $850,000) the Adjuster recommended $950,000; run `f97e236e` (`CLM-2026-79151390`, Prompt 32's verification the same day) did it again, $920,000 on $850,000. Nothing in the pipeline or the escalation policy stops a recommendation above the reported amount: the ceiling rule fires on the absolute figure only, and the Guardrail judges citations, PII and bias, not the amount. Options: a threshold rule `settlement_over_reported_amount` in `backend/app/escalation/policy.yaml` (one more fired-rule name in `escalation_decision` — an interface-stability event to acknowledge in its plan, and a rule the Guide's *How it works* would then list); a cap in the Adjuster's prompt; or both, with the rule as the floor. The audit row records the recommendation as made, so the case is already inspectable.
+- **The Adjuster can recommend more than the claimant asked for. Done by Prompt 37 (`0.11.0`, 19 December 2026):** the range offered to the Adjuster is capped at the amount claimed and a figure above it is held at it in code, with both figures in the audit (`claimed_cap`); no rule `settlement_over_reported_amount` was added (plan D4). The finding as recorded: On run `2bd08a61` (the fresh Northwood claim `CLM-2026-5855FB8E`, reported amount $850,000) the Adjuster recommended $950,000; run `f97e236e` (`CLM-2026-79151390`, Prompt 32's verification the same day) did it again, $920,000 on $850,000. Nothing in the pipeline or the escalation policy stops a recommendation above the reported amount: the ceiling rule fires on the absolute figure only, and the Guardrail judges citations, PII and bias, not the amount. Options: a threshold rule `settlement_over_reported_amount` in `backend/app/escalation/policy.yaml` (one more fired-rule name in `escalation_decision` — an interface-stability event to acknowledge in its plan, and a rule the Guide's *How it works* would then list); a cap in the Adjuster's prompt; or both, with the rule as the floor. The audit row records the recommendation as made, so the case is already inspectable.
 - **The Integrations activity feed shows times without dates.** Each call is shown with its time of day only, so calls from different days read as one day's list. Show the date where it changes (a date line between days, or the short date before the time as the Claims list shows *Submitted*), using `formatDateTime` from `copy/format.ts`.
 
 ## Findings from 13 December 2026 (local runs; not yet scheduled)

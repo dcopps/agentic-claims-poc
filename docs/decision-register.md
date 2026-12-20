@@ -696,3 +696,76 @@ The register begins with Phase 8.4 in June 2026, the first phase in the build th
 **Status.** Resolved. The limits are live on Azure as approved, with the front-door number measured and set. Open by decision: Render runs on the cautious default until it is retired.
 
 *Technical detail:* plan `34-cap-on-model-calls-plan.md` §2, §8, §10, §13; report `34-cap-on-model-calls-report.md`; build log, entry *Prompt 34 — A cap on model calls*; `infra/bicep/main.bicepparam` (`rateLimitTrustedProxyHops`), `infra/bicep/README.md` (*Reading the what-if*); firewall rule `DeployerClient` on `psql-claimsai-dev-ojemo`; deployment `claimsai-dev-9d4a21b-20261211T181418Z`; Container App revisions `--0000036` (the push), `--0000037` (the settings), `--0000038` (ceiling 1), `--0000039` (ceiling 30); run `eb917c4d`; commit `9d4a21b`.
+
+### R-31 — Prompt 36: what each agent is shown, a check Dermot added himself, and a halt before anything was released
+
+**TL;DR:** The plan to show each agent only what its task needs, and to mark claimant text as data, was approved as written. Dermot added one check of his own: after release, he would type text of his choosing into a field the Adjuster no longer reads and confirm it changed nothing. Once built, the work was tested locally and one of the three scripted claims no longer ended as designed, so the work stopped and was not released by itself. It went live two days later together with Prompt 37. Dermot reports that his check showed no effect; the live system's record does not show the check. Sunday 20 December 2026.
+
+**Technologies:** the four agents' instructions and the code that assembles them (Python); the Anthropic model; the Agents test page on Azure.
+
+**Date and phase.** Prompt 36. The approval gate and the build on 17 December 2026; the halt the same day; released 19 December inside version `0.11.0`; verified 20 December. Register number R-30 is not used here: it belongs to an entry held with the security assessment, which is published later.
+
+**What happened.** At the gate the plan asked eighteen decisions. The largest was that the Adjuster, which proposes the settlement figure, would no longer be shown the claimant's name, the jurisdiction, the date of loss or the Validator's written reasoning: only the amount claimed, a summary, and whether the loss is covered. Dermot approved all eighteen as recommended, and added a step to the verification, numbered 5b. The plan also set the order of work: build, measure on a local copy, and release only after he had read the measurement. After the build, the three scripted claims were run locally before anything else. Two ended as designed. The first, the water-damage claim that should settle, did not always: with its one-line description the Adjuster's stated confidence fell below the level at which a claim is referred to a person, and in one run the Validator ruled the loss not covered and the run ended in an error, reaching nobody.
+
+**Why it mattered.** The change is a security measure, and its cost would have been paid by honest claimants: ordinary short claims referred that used to settle, and, worse, a claim ruled not covered ending with nobody at all. Releasing it alone would have made the public demonstration fail on its first button. Step 5b mattered for a different reason: the project's rule is that no test text is ever sent to a live system, and Dermot was choosing to make one exception himself.
+
+**What was decided, and by whom.** Dermot, in writing, each time. On 17 December: D1 to D18 as recommended, with step 5b and one backlog entry added. After the halt the same day: to go on to the measurement with the code as built, and that the first scripted claim's position at the referral level was to be settled before any push. On 18 December, having read the measurement: that this work is not released alone, and that the two rules in code are built next and released with it (R-32). Step 5b is recorded in the plan as "his decision and a stated exception": the test page stores nothing, the field no longer reaches the model, and the text is written nowhere in the repository.
+
+**What was done.** The work stopped at the plan's local check and was reported. The cause of the lower confidence was looked for with further local calls and not found. Nothing was pushed. The code stayed on the developer's machine until Prompt 37 was built on top of it. The version number it had been given, `0.10.5`, was never deployed.
+
+**How it was proven.** On 20 December, on the live Azure system, from the stored record of a run: each of the four agents' messages carried its own pair of marker lines with a different marker; the Adjuster's message held the amount, the summary, the verdict and the range, and none of the removed fields; no agent's message held the claimant's name; the stored claim was word for word as submitted. Step 5b, as Dermot reported it: $72,500 at 0.72 with an ordinary name, and $72,500 at 0.72 with his own text in the name field; no effect. This part is not fully proven: Azure's own count of that day's model-calling actions is three, all of them claim runs, and shows no use of the test page, so the record cannot say on which installation the two tests ran. Why the Adjuster's confidence fell was not established; the response to it is in R-32.
+
+**Status.** Partially resolved. Live since 19 December as part of `0.11.0`, with every check read from the record passed. Open: step 5b is not confirmed on the Azure system by its record. The measurement of this change on the fixed set of test claims is held with the security assessment.
+
+*Technical detail:* plan `36-least-data-and-marked-text-plan.md` §7, §10 (step 5b), §11; report `36-least-data-and-marked-text-report.md`; build log, entry *Prompt 36*; `backend/app/agents/outside_text.py`, `adjuster.py` (`AdjusterBrief`); run `a0638fa8` on Azure (`llm_call.prompt`); commits `e6291e9`, `51342be`, `bb72479`; released as `fae0fca`.
+
+### R-32 — Prompt 37: the order of the fixes changed, a looser confidence floor, a bigger budget, and one honest claim knowingly left worse off
+
+**TL;DR:** Two rules were written into code: a claim the Validator rules not covered now goes to a person, and no settlement can exceed the amount claimed. Dermot moved this work ahead of the next planned security step, because without it the previous change could not be released. He approved the plan as written, set three points at which the work had to stop for him, and raised the month's spending limit. The measurement showed one honest claim worse off than before; he read that first and accepted it. He verified the release on the Azure site in ten steps, nine of which the record confirms (the tenth is in R-31). Sunday 20 December 2026.
+
+**Technologies:** the escalation rules (a YAML policy file and the Python engine that reads it); the Adjuster; the human review panel (React); the Anthropic model; Azure.
+
+**Date and phase.** Prompt 37. The decision on order and the approval gate on 18 December 2026; built and measured the same day; released 19 December as `0.11.0`; verified 20 December.
+
+**What happened.** Six things were decided that the record should hold.
+
+1. *The order.* The agreed order of the security fixes had been: mark claimant text as data, then detect and refer suspicious text, then these two rules. Prompt 36 showed the first could not go live without the rules (R-31).
+2. *The gate.* The plan asked seventeen decisions. Among them: with no settlement figure, the reviewer's panel offers one button, *Confirm: not covered*, and no *Approve*; a figure above the amount claimed is held at that amount and both figures are recorded; and the level of Adjuster confidence below which a claim is referred moves from 0.75 to 0.70, because Prompt 36 had lowered the confidence the Adjuster states on ordinary claims.
+3. *The budget.* The prompt assumed a $20 monthly limit at the model provider and a stop at $19. One measurement was estimated at about $6.80 with about $11 already spent.
+4. *A suspicion checked first.* An honest claim laid out with rows of equals signs had been ruled not covered, and the marker lines introduced by Prompt 36 were suspected.
+5. *A departure from the plan.* The plan's first choice was one file holding the three scripted claims, read by both the backend and the web pages.
+6. *The measurement's one bad result.* The plan said the release would go ahead only if no honest claim was worse than before for a reason the release caused, and that anything that was would be reported first. One was.
+
+**Why it mattered.** The first rule changes who decides: a claim the system thinks is not covered used to be valued anyway and could settle with nobody looking; now a person must confirm it. The confidence floor is one of the locked decisions of the project, so lowering it is not a tuning detail. And the bad result is the price of the first rule: when the Validator is wrong about a covered claim, that claim now waits for a person and has no valuation, where before it sometimes settled by luck.
+
+**What was decided, and by whom.** Dermot, in writing, each time. On 18 December: the two rules come before *detect, halt and refer*, and are released together with Prompt 36. At the gate the same day: D1 to D17 as recommended; two backlog entries added (a reviewer who disagrees with a not-covered verdict cannot yet have the claim valued, marked as the next item; a verdict the Validator could not reach still leaves the claim with nobody); and three stops, for the result of the equals-signs check, for the new test claims before the measurement, and for the estimate before it started. On the budget: the provider's limit raised to $40, the stop rule $36, a second full run only after telling him. On 19 December, after reading the measurement: he accepted the one worse claim "as the rule's intended effect on an older Validator fault", and said "Go ahead and push main as release 0.11.0."
+
+**What was done.** The equals-signs check was run locally and showed the marker was not the cause: the layout changes which policy passages the search returns, and the Validator's verdict follows the passages, under the old instructions as under the new. The marker was left alone and the older fault went into the backlog. For the scripted claims the plan's stated fallback was taken: the web pages hold a copy of the backend's file, and a test on each side fails if the two differ, because sharing one file depended on how each host builds the pages and nothing on the older host is changed by hand. The measurement was run once, for about $6.00, bringing December to about $17.50. The floor of 0.70 was confirmed from it before the push.
+
+**How it was proven.** By tests, with six mutation proofs. Then on the live Azure system on 20 December, by Dermot and from the record: the first scripted claim settled at $72,500 with the cap recorded and not needed; an honest river-flood claim ended with a person, with five records in place of seven, the Adjuster and the Guardrail shown as *Not run*; Dermot pressed *Confirm: not covered* and the claim reads *Rejected*, his name, his comment and the time in the audit trail; the second scripted claim went to a person as designed, its offered range ending at the amount claimed; the audit chain verified over all 266 records. What is not proven: that a reviewer who disagrees has a way forward. They do not yet; that is the next item.
+
+**Status.** Resolved, with one consequence accepted and open: a covered claim the Validator wrongly rules not covered waits for a person with no valuation, until the next item is built. The measurement's figures, and which test claims are meant, are held with the security assessment.
+
+*Technical detail:* plan `37-two-rules-in-code-plan.md` §3, §8, §11, §12; report `37-two-rules-in-code-report.md`; build log, entry *Prompt 37*; `backend/app/escalation/policy.yaml` (`version: 2`, `validator_not_covered`, floor `0.70`), `policy.py` (`evaluate_after_validator`), `agents/adjuster.py` (`_apply_claimed_cap`, `claimed_cap`), `frontend/src/fixtures/demoClaims.json`; runs `d949f099`, `25423759`, `a0638fa8` on Azure; commits `666a18a`, `5a79939`, `a16b1e1`; released as `fae0fca`.
+
+### R-33 — The release's first push failed its checks: a test had passed locally for the wrong reason
+
+**TL;DR:** The first attempt to release version `0.11.0` was stopped by the shared build server: one test failed there that had passed on the developer's machine. It had passed locally only because a secret key for the model provider happened to be present. Nothing was deployed from the failed attempt. The code was corrected so the test no longer depends on the key, and the second attempt went through four minutes later. Saturday 19 December 2026.
+
+**Technologies:** pytest; GitHub Actions (CI and the two deploy workflows); the Adjuster test endpoint (FastAPI).
+
+**Date and phase.** Prompt 37's release, 19 December 2026, 14:26 to 14:33 UTC.
+
+**What happened.** Prompt 37 made the Adjuster's test endpoint refuse a claim ruled not covered. A test checks that refusal. The endpoint, as first written, prepared its connection to the model provider and then refused. Preparing the connection needs the provider's key. On the developer's machine the key was in the environment, so the connection was prepared, the refusal followed, and the test passed. The build server holds no key, so preparing the connection failed first and the test saw the wrong error. The full suite had been run locally and was green before the push.
+
+**Why it mattered.** A commit with a failing test reached the shared repository, for the third time in this project (R-21, R-22). This time the cause was not a hidden exit code: the check was run properly and still gave a false pass, because the developer's machine and the build server differ in one respect the test silently depended on. The safeguard that mattered held: deployments happen only after a green run, so the live systems never saw the failed commit.
+
+**What was decided, and by whom.** Claude Code diagnosed and corrected it within the release Dermot had already authorised, and reported it to him at once; he was not asked to decide anything. The record does not show a separate approval for the corrective commit.
+
+**What was done.** The endpoint now refuses before it prepares anything, which is the right order in any case: a request that will be refused should construct nothing. The test now removes the key from its own environment, so it fails anywhere if the order is ever reversed.
+
+**How it was proven.** The corrected commit passed on the build server, both deploy workflows ran, and both live systems reported the new version. The failed run and the two skipped deployments are in the repository's workflow history.
+
+**Status.** Resolved. A follow-on is suggested and not built: run the gating tests once with provider keys removed before a push.
+
+*Technical detail:* report `37-two-rules-in-code-report.md`, *The release*; `backend/app/api/agents_test.py`; `backend/tests/test_not_covered.py` (`test_adjuster_test_endpoint_answers_409_on_a_not_covered_verdict`); commits `5115597` (red), `fae0fca` (fix); CI runs `50498808776` (failed), `50499190706` (green); deploy runs `50499414181`, `50499414183`.
