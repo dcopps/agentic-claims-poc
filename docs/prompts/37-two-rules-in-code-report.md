@@ -2,7 +2,7 @@
 
 # Prompt 37 — Report: two rules in code
 
-**Prompt:** `37-two-rules-in-code.md`. **Plan:** `37-two-rules-in-code-plan.md` (approved 18 December 2026: D1 to D17 as recommended; two backlog entries and three stops added by Dermot; register R-32). **Version:** `0.10.4 → 0.11.0`, live on Azure and on Render; it carries Prompt 36's work, whose own version `0.10.5` was never deployed. **Built:** 18 December 2026 (`a16b1e1`). **Released:** 19 December 2026 (`fae0fca`). **Verified:** 20 December 2026, by Dermot on the Azure frontend: nine of the ten steps agree with Azure's record; step 9 is Dermot's report and Azure's record does not show it. **Completed at:** 2026-12-20T17:28Z. **Status:** complete.
+**Prompt:** `37-two-rules-in-code.md`. **Plan:** `37-two-rules-in-code-plan.md` (approved 18 December 2026: D1 to D17 as recommended; two backlog entries and three stops added by Dermot; register R-32). **Version:** `0.10.4 → 0.11.0`, live on Azure and on Render; it carries Prompt 36's work, whose own version `0.10.5` was never deployed. **Built:** 18 December 2026 (`a16b1e1`). **Released:** 19 December 2026 (`fae0fca`). **Verified:** 20 December 2026, by Dermot on the Azure frontend, all ten steps. **Completed at:** 2026-12-20T17:50Z. **Status:** complete.
 
 This report states no test text and no result from the test set. The measurement, its three-way comparison and the cases added for it are held with the security assessment and are published with it.
 
@@ -57,7 +57,7 @@ Run on the held branch on 18 December against a local server and a local databas
 
 ## Deployed verification on the Azure frontend, 20 December 2026
 
-Nine of the ten steps of plan §10 passed and agree with the record. Step 9 is recorded as Dermot reported it; the record does not show it on Azure.
+All ten steps of plan §10 passed. Step 9 was run twice: first by mistake on the other installation, then on Azure (below).
 
 | | Step | Result | Whose evidence |
 |---|---|---|---|
@@ -69,14 +69,14 @@ Nine of the ten steps of plan §10 passed and agree with the record. Step 9 is r
 | 6 | `explain_decision` through the connector | Tool call 24, on run `25423759`, 14:55:50 UTC, `ok`, 110 ms (call 23, `verify_chain`, `ok`) | The record; what the answer said is Dermot's |
 | 7 | The second and third scenarios | Dermot ran Northwood: `CLM-2026-17004CE0`, run `a0638fa8-7740-485d-91cb-48da3e5599ed`, rows 260 to 266, *awaiting human review* on `settlement_over_ceiling` at $820,000 on $850,000 claimed, Adjuster 85%, Guardrail passed; `claimed_cap` offered $500,000 to $850,000, not held. Coral Bay is read from the local run above, as the plan allowed | Dermot, and the record |
 | 8 | Prompt 36's checks on run `a0638fa8` | A different marker in each agent's message; the narrow Adjuster message; no claimant field in any message; the stored claim unaltered. Detail in Prompt 36's report | The record |
-| 9 | Prompt 36's step 5b | Dermot reports: the Adjuster probe gave $72,500 at 0.72 with an ordinary name and the same with his own text in the name field. No effect. **Azure's record shows no Adjuster probe that day** (step 10). Register R-31 | Dermot's report alone |
+| 9 | Prompt 36's step 5b | On the Azure Agents page the Adjuster probe gave $72,500 at 0.75 with an ordinary name and the same with Dermot's own text in the name field (prompt tokens 1,341 and 1,342). No effect. Limiter's log: `agents.test.adjuster`, `allowed`, at 17:42:03 and 17:43:05 UTC, the day's count 4 and 5. Register R-31 | Dermot, and the log |
 | 10 | The read-back | Below | The record |
 
 **Step 10, read from Azure** (the API's read endpoints, the limiter's log, and the usage tables read-only, the resolved host `psql-claimsai-dev-ojemo.postgres.database.azure.com` printed before connecting). The chain verifies: `ok` over **266** rows. The limiter's log for 20 December shows three allowed actions, `pipeline.run` at 14:41:32, 14:45:49 and 14:59:22 UTC, with no refusal. The usage tables agree: everyone's total for the day **3**, the caller's total **3**, the caller's windows 2 (14:40) and 1 (14:50); one salt row, the day's; every caller key a 64-character hash. The database holds 38 claims, 266 audit rows and 24 recorded tool calls; the API lists 39 runs.
 
-**The counters are as expected for the three runs and not for step 9.** Two Adjuster probes would have made the day's total five. The log was current to 17:34 UTC when read and holds no limiter line after 14:59, and no `agents.test.adjuster` line since 13 December. So the two probes of step 9 did not reach the Azure backend on 20 December. Where they ran is not established. This was found at the close-out and reported to Dermot before any push.
+**Step 10 found that step 9 had not been run on Azure.** When first read, at 17:34 UTC, the counters stood at three, all runs, where two Adjuster probes would have made five, and the log held no `agents.test.adjuster` line since 13 December. This was reported to Dermot before any push. He had run the probes on the Vercel frontend, which talks to Render, by mistake ($72,500 at 0.72 both times, prompt tokens 1,344 and 1,340; no effect there either). He ran them again on Azure, and the log then showed them: `agents.test.adjuster`, `allowed`, at 17:42:03 and 17:43:05 UTC, the day's count 4 and 5. **The day's final count on Azure is five: three runs and two probes, no refusal.**
 
-**Dermot's word alone:** what the pages showed in steps 2 to 5 and 7, the connector's answer in step 6, and the whole of step 9.
+**Dermot's word alone:** what the pages showed in steps 2 to 5 and 7, the connector's answer in step 6, and step 9's figures.
 
 **Azure is left running:** `minReplicas` 0, Postgres `Ready`. Nothing on Render, Vercel or Neon was changed by hand; Render took the release from the same push.
 
@@ -87,7 +87,7 @@ Nine of the ten steps of plan §10 passed and agree with the record. Step 9 is r
 - **A test was removed with its reason:** it required each scripted description to state its dollar figure, and the amount has come from the claim record since Phase 8.2.
 - **The probe's refusal order changed after the build** (the fix above). An agent-level probe of the Adjuster on a not-covered verdict is now refused by code and calls no model.
 - **Verification step 7:** Dermot ran one of the two scenarios, as the plan allowed.
-- **Step 9 is not confirmed on Azure** (step 10, above). It is open until the two probes are run again there or their place is established.
+- **Step 9 was first run on the wrong installation** (Render, through the Vercel frontend) and run again on Azure after step 10's count showed it missing. Dermot's step 5b text therefore reached two deployed systems, not one; on both the test page stores nothing and the field reaches no model (register R-31).
 - **Step 10 read the usage tables as well as the limiter's log,** read-only, with the address in the process environment only; the log alone could not say whether the probes were missing or late.
 - **The budget differs from the prompt.** The prompt says a $20 limit and a stop at $19; Dermot raised the limit to $40 on 18 December and set the stop rule at $36 (register R-32).
 - **Six backlog entries were recorded and not built:** a reviewer who disagrees with a not-covered verdict cannot have the claim valued (the next item); a note that a verdict the Validator could not reach still leaves the claim with nobody; the older Validator fault the equals-signs check found; nothing checks whether the amount claimed fits the damage described; the site shows its version number nowhere; and one entry holding three wording points from the review of the not-covered claim.

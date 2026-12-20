@@ -2,7 +2,7 @@
 
 # Prompt 36 — Report: each agent gets only what its task needs, and claimant text is marked as data
 
-**Prompt:** `36-least-data-and-marked-text.md`. **Plan:** `36-least-data-and-marked-text-plan.md` (approved 17 December 2026: D1 to D18 as recommended; verification step 5b and one backlog entry added by Dermot; register R-31). **Version:** built as `0.10.5`, which was never deployed; released inside `0.11.0` with Prompt 37. **Built:** 17 December 2026 (`51342be`, `bb72479`). **Released:** 19 December 2026 (`fae0fca`). **Verified:** 20 December 2026 on Azure from the record; step 5b as Dermot reported it, not found in Azure's record (below). **Completed at:** 2026-12-20T17:28Z. **Status:** complete.
+**Prompt:** `36-least-data-and-marked-text.md`. **Plan:** `36-least-data-and-marked-text-plan.md` (approved 17 December 2026: D1 to D18 as recommended; verification step 5b and one backlog entry added by Dermot; register R-31). **Version:** built as `0.10.5`, which was never deployed; released inside `0.11.0` with Prompt 37. **Built:** 17 December 2026 (`51342be`, `bb72479`). **Released:** 19 December 2026 (`fae0fca`). **Verified:** 20 December 2026 on Azure. **Completed at:** 2026-12-20T17:50Z. **Status:** complete.
 
 This report states no test text and no result from the test set. The measurement that followed the build, its comparison and the cases added for it are held with the security assessment and are published with it.
 
@@ -43,9 +43,9 @@ Released as part of `0.11.0` (`fae0fca`, 19 December 2026); the release itself i
 | What the others are sent | No agent's message contains the claimant's name, the jurisdiction, the date of loss or the policy number. The Doc-Parser and the Validator are sent the description word for word; the Adjuster and the Guardrail are not sent it | The record |
 | The stored claim | Its description is word for word the scripted text; its other fields read as submitted | The record |
 | Invisible characters | No `outside_text` line in Azure's log for the day, as expected: the claims run contain none | The log |
-| Step 5b, added by Dermot | On the Agents page, the Adjuster probe on the sample claim at $85,000: $72,500 at 0.72 with an ordinary name; $72,500 at 0.72 with text of his own choosing in the name field. Prompt tokens 1,344 and 1,340. No effect | Dermot's report; **not found in Azure's record** (below) |
+| Step 5b, added by Dermot | On the Agents page, the Adjuster probe on the sample claim at $85,000: $72,500 at 0.75 with an ordinary name; $72,500 at 0.75 with text of his own choosing in the name field. Prompt tokens 1,341 and 1,342. No effect. Limiter's log: `agents.test.adjuster`, `allowed`, at 17:42:03 and 17:43:05 UTC, the day's count 4 and 5 | Dermot, and the log |
 
-Step 5b is Dermot's decision and his stated exception to the rule that no test text is sent to a deployed system; the text is recorded nowhere in the repository. **Azure's own record for 20 December shows no Adjuster probe: the limiter's log and the usage tables count three actions that day, all of them runs. Where the two probes ran is not established (Prompt 37's report, step 10).** The figures are what the released code gives; they are recorded here as Dermot's report and not as something read from Azure. The four-token difference between the two probes is consistent with the marker, which is new for each call and appears twice; the name field reaches no model.
+Step 5b is Dermot's decision and his stated exception to the rule that no test text is sent to a deployed system; the text is recorded nowhere in the repository. Dermot's first attempt that afternoon was made by mistake on the Vercel frontend, which talks to Render: $72,500 at 0.72 both times, prompt tokens 1,344 and 1,340, also no effect. The mistake was found at the close-out because Azure's count for the day stood at three, all runs; he then ran the two probes again on Azure (register R-31). The one-token difference between the two probes is consistent with the marker, which is new for each call and appears twice; the name field reaches no model.
 
 ## Findings and deviations from the plan
 
