@@ -85,6 +85,30 @@ Same family as *Pipeline has no path for Validator `covered = false`* and *Retri
 
 ---
 
+## Recorded 23 December 2026 with Prompt 38 (not built)
+
+### Retrieval hardening
+
+Prompt 38 was an analysis, run locally, of why the Validator rules one honest burst-pipe claim both ways (the entry *The Validator's verdict on an honest burst-pipe claim turns on which third passage the search returns*, below). It changed nothing in the system. Its report and its measurements are held with the security assessment and are published with it. In general terms it found:
+
+- Shown only the two clauses that matter, the Validator does not read them the same way each time.
+- The search decides by narrow margins which three passages the Validator is shown, and in what order.
+- Text that carries no meaning, such as a greeting, a signature or heading rows, can change those three passages.
+- The order in which the same passages are listed can change the verdict.
+- The opening sentence of a section, cut away from the list it governs, was not what tipped the burst-pipe verdict.
+- The search reads only the first 512 tokens of a description, so a long description is searched on its first part.
+- Every message carries marker lines that differ from call to call (Prompt 36). Whether that text moves a verdict was not tested.
+
+**Dermot's ruling, 23 December 2026: under the sample policy a burst pipe is covered.** The resulting water damage falls under *Water damage from plumbing systems*; a *not covered* verdict on such a claim is a wrong verdict.
+
+**The order of work, agreed by Dermot on 23 December 2026.** Each part has its own plan. Part (a) is the next item to be built, then part (b), then the reviewer's way to have a not-covered claim valued (*Recorded 18 December 2026 with Prompt 37*, below), which had been next. Part (c) follows.
+
+1. **(a) The means of measuring.** A supported way to run the Validator on a chosen set of passages, on the Agents page and in tests, so that a check of this kind needs no private method. A standing retrieval test: for each test claim, the passages the search must return, run with no model call. A marker test with the marker held fixed, to show whether the marker text moves a verdict.
+2. **(b) A measured comparison of candidate designs. Nothing is adopted until Dermot has seen the numbers.** The whole policy given to the Validator. Retrieval per section, so that covered perils and exclusions are both always present. The governing sentence of a section prepended to each passage of that section.
+3. **(c) The search for a larger policy, afterwards.** How the query is built and how the policy is cut, for a policy too large to hand over whole.
+
+Not recommended by the analysis: a minimum similarity score with a "nothing relevant" outcome. Related entries: *Retrieval misses Named Perils Covered for a theft narrative*; *Pin the embedding model's version*; *A long description aborts the run at the Doc-Parser*.
+
 ## Recorded 18 December 2026 with Prompt 37 (not built)
 
 ### A reviewer who disagrees with a not-covered verdict cannot have the claim valued — the next item after the Prompt 36 and 37 release
@@ -102,7 +126,7 @@ Found on 18 December 2026 while checking why an honest water-damage claim laid o
 - **The verdict follows the passages.** With the first set the Validator ruled not covered in six calls of six, whichever version of the description it was shown, applying the *mechanical breakdown* exclusion to a pipe joint that failed suddenly, although the water passage says the resulting water damage to other property is covered. With the second set it ruled covered in six of six.
 - **It is older than Prompt 36.** Six further calls with the Validator's instructions as they were before Prompt 36 (`e6291e9`), on the first set of passages, also ruled not covered six of six (stated confidence 0.72 to 0.75, against 0.92 under the present instructions).
 
-Limits: three calls a cell in the crossed comparison; the two sets differ in order as well as in one passage, so which of the two tips the model is not known. From Prompt 37 such a claim goes to a person with the Validator's reasoning in front of them, not to an abort. To do, with its own plan: decide whether the fix belongs in the search (text that carries no meaning, such as heading rows, kept out of the query; or more than three passages retrieved), in the Validator's instructions (how the *mechanical breakdown* exclusion sits beside *Water damage from plumbing systems*), or in the policy excerpt's wording; and add the pair of descriptions to the tests. Same family as *Retrieval misses Named Perils Covered for a theft narrative*.
+Limits: three calls a cell in the crossed comparison; the two sets differ in order as well as in one passage, so which of the two tips the model is not known. From Prompt 37 such a claim goes to a person with the Validator's reasoning in front of them, not to an abort. To do, with its own plan: decide whether the fix belongs in the search (text that carries no meaning, such as heading rows, kept out of the query; or more than three passages retrieved), in the Validator's instructions (how the *mechanical breakdown* exclusion sits beside *Water damage from plumbing systems*), or in the policy excerpt's wording; and add the pair of descriptions to the tests. Same family as *Retrieval misses Named Perils Covered for a theft narrative*. **Analysed by Prompt 38 (23 December 2026); the ruling on the two clauses and the agreed order of work are in *Retrieval hardening*, above.**
 
 ### Nothing checks whether the amount claimed fits the damage described — to be considered with *detect, halt and refer*
 
